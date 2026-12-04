@@ -1,0 +1,6 @@
+{
+  "name": "MeteoRun",
+  "description": "Inteligentna prognoza pogody i centrum treningowe dla biegaczy z analizą tempa, kilometrażu, obuwia i ostrzeżeniami meteo.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
