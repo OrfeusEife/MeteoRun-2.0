@@ -26,8 +26,9 @@ export function WeatherIcon({
 
   const iconFiles = getIconFileForCondition(code, text);
   const fileName = isDay ? iconFiles.day : iconFiles.night;
-  const localPath = `/weather-icons/${isDay ? 'day' : 'night'}/${fileName}`;
-  const defaultLocalPath = `/weather-icons/${isDay ? 'day' : 'night'}/143.svg`;
+  const baseUrl = import.meta.env.BASE_URL || './';
+  const localPath = `${baseUrl}weather-icons/${isDay ? 'day' : 'night'}/${fileName}`;
+  const defaultLocalPath = `${baseUrl}weather-icons/${isDay ? 'day' : 'night'}/143.svg`;
 
   let formattedCdn = cdnUrl ? (cdnUrl.startsWith('//') ? `https:${cdnUrl}` : cdnUrl) : '';
   if (formattedCdn.includes('/64x64/')) {
