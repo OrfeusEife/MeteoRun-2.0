@@ -1,8 +1,12 @@
 import { useMemo, useState } from 'react';
-import { Activity, BarChart3, ChevronDown, ChevronUp, FileUp, HelpCircle, Plus } from 'lucide-react';
+import { Activity, BarChart3, ChevronDown, ChevronUp, Compass, FileUp, HelpCircle, Layers, Lightbulb, Plus } from 'lucide-react';
 import type { RunnerProfile, RunnerRun } from '../types/meteo';
 import { parseRunDate, secondsToTimeString } from '../utils/runnerMath';
-import { calculateRunalyzeAnalysis } from '../utils/trainingLoad';
+import {
+  buildTrainingLoadSummary,
+  calculateRunalyzeAnalysis,
+  calculateWeeklyTrainingModel,
+} from '../utils/trainingLoad';
 import { TrainingLoadChart } from './TrainingLoadChart';
 import { WorkoutTelemetryInspector } from './WorkoutTelemetryInspector';
 
@@ -156,6 +160,39 @@ export function TrainingAnalysisPanel({
     () => calculateRunalyzeAnalysis(runs, profile, 90),
     [runs, profile]
   );
+
+  const weeklyModel = useMemo(
+    () => calculateWeeklyTrainingModel(runs, profile),
+    [runs, profile]
+  );
+
+  const loadSummary = useMemo(
+    () => buildTrainingLoadSummary(runalyze, weeklyModel),
+    [runalyze, weeklyModel]
+  );
+
+  const summaryToneClasses = {
+    emerald: {
+      text: 'text-emerald-700 dark:text-emerald-400',
+      dot: 'bg-emerald-500',
+    },
+    sky: {
+      text: 'text-sky-700 dark:text-sky-400',
+      dot: 'bg-sky-500',
+    },
+    amber: {
+      text: 'text-amber-700 dark:text-amber-400',
+      dot: 'bg-amber-500',
+    },
+    rose: {
+      text: 'text-rose-700 dark:text-rose-400',
+      dot: 'bg-rose-500',
+    },
+    neutral: {
+      text: 'text-[var(--text-primary)]',
+      dot: 'bg-[var(--text-muted)]',
+    },
+  }[loadSummary.tone];
 
   const polarizationNote =
     stats.totalRuns === 0
@@ -430,6 +467,111 @@ export function TrainingAnalysisPanel({
 
                 {/* 60 / 90 day CTL / ATL / TSB Trend Chart */}
                 <TrainingLoadChart trend={runalyzeTrend} />
+
+                {/* CTL / ATL / TSB Summary, Advice & 7-day Weekly Training Model */}
+                <div className="mt-3 grid grid-cols-1 gap-2.5 lg:grid-cols-[1.35fr_1fr]">
+                  {/* Summary & Actionable Tip */}
+                  <div className="flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)] p-3.5">
+                    <div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`h-2 w-2 shrink-0 rounded-full ${summaryToneClasses.dot}`}
+                            aria-hidden="true"
+                          />
+                          <Compass className={`h-3.5 w-3.5 shrink-0 ${summaryToneClasses.text}`} />
+                          <span className={`text-xs font-semibold ${summaryToneClasses.text}`}>
+                            {loadSummary.headline}
+                          </span>
+                        </div>
+                        <span className="font-mono-num text-xs text-[var(--text-muted)]">
+                          CTL {runalyze.ctlDelta7 > 0 ? `+${runalyze.ctlDelta7}` : runalyze.ctlDelta7} · ATL{' '}
+                          {runalyze.atlDelta7 > 0 ? `+${runalyze.atlDelta7}` : runalyze.atlDelta7} (7 dni)
+                        </span>
+                      </div>
+
+                      <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+                        {loadSummary.metricsOverview}
+                      </p>
+                    </div>
+
+                    <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-3 py-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+                      <Lightbulb className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
+                      <span>
+                        <strong className="font-semibold text-[var(--text-primary)]">Wskazówka: </strong>
+                        {loadSummary.advice}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* 7-day Weekly Training Model */}
+                  <div className="flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)] p-3.5">
+                    <div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-muted)]">
+                          <Layers className="h-3.5 w-3.5 text-[var(--accent)]" />
+                          Model z ostatnich 7 dni
+                        </span>
+                        <span className="font-mono-num text-xs text-[var(--text-muted)]">
+                          {weeklyModel.runsCount > 0
+                            ? `${weeklyModel.runsCount} tr. · ${formatCommaNum(weeklyModel.totalKm, 1)} km`
+                            : '0 tr.'}
+                        </span>
+                      </div>
+
+                      <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-2">
+                        <span className="text-sm font-bold text-[var(--text-primary)]">{weeklyModel.label}</span>
+                        {weeklyModel.runsCount > 0 && (
+                          <span className="text-xs text-[var(--text-muted)]">
+                            {weeklyModel.usesHrData ? 'strefy z HR' : 'szac. z tempa/typu'}
+                          </span>
+                        )}
+                      </div>
+
+                      {weeklyModel.runsCount > 0 && (
+                        <>
+                          <div
+                            className="mt-2 flex h-2 w-full overflow-hidden rounded-full bg-[var(--surface-solid)]"
+                            role="img"
+                            aria-label={`Rozkład intensywności: Z1–Z2 ${weeklyModel.lowPct}%, Z3–Z4 ${weeklyModel.modPct}%, Z5 ${weeklyModel.highPct}%`}
+                          >
+                            {weeklyModel.lowPct > 0 && (
+                              <div className="h-full bg-emerald-500" style={{ width: `${weeklyModel.lowPct}%` }} />
+                            )}
+                            {weeklyModel.modPct > 0 && (
+                              <div className="h-full bg-amber-500" style={{ width: `${weeklyModel.modPct}%` }} />
+                            )}
+                            {weeklyModel.highPct > 0 && (
+                              <div className="h-full bg-rose-500" style={{ width: `${weeklyModel.highPct}%` }} />
+                            )}
+                          </div>
+
+                          <div className="font-mono-num mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-secondary)]">
+                            <span className="inline-flex items-center gap-1">
+                              <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
+                              Z1–Z2 <strong className="text-[var(--text-primary)]">{weeklyModel.lowPct}%</strong>{' '}
+                              <span className="text-[var(--text-muted)]">({weeklyModel.lowMin} min)</span>
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <span className="h-2 w-2 rounded-full bg-amber-500" aria-hidden="true" />
+                              Z3–Z4 <strong className="text-[var(--text-primary)]">{weeklyModel.modPct}%</strong>{' '}
+                              <span className="text-[var(--text-muted)]">({weeklyModel.modMin} min)</span>
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <span className="h-2 w-2 rounded-full bg-rose-500" aria-hidden="true" />
+                              Z5 <strong className="text-[var(--text-primary)]">{weeklyModel.highPct}%</strong>{' '}
+                              <span className="text-[var(--text-muted)]">({weeklyModel.highMin} min)</span>
+                            </span>
+                          </div>
+                        </>
+                      )}
+                    </div>
+
+                    <p className="mt-2.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+                      {weeklyModel.description}
+                    </p>
+                  </div>
+                </div>
 
                 {/* Collapsible Runalyze Formulas & Explanations */}
                 {showExplanations && (

@@ -1,5 +1,5 @@
 import type { RunnerProfile, RunnerRun } from '../types/meteo';
-import { localDateStr, parseRunDate, timeStringToSeconds } from './runnerMath';
+import { calculateDefaultHrZones, localDateStr, parseRunDate, timeStringToSeconds } from './runnerMath';
 
 export interface RunalyzeMetrics {
   effectiveVo2max: number | null;
@@ -10,6 +10,8 @@ export interface RunalyzeMetrics {
   ctl: number;
   maxCtl: number;
   ctlPct: number;
+  atlDelta7: number;
+  ctlDelta7: number;
   tsb: number;
   tsbPct: number;
   acRatio: number;
@@ -32,6 +34,38 @@ export interface RunalyzeTrendPoint {
   tsb: number;
   dayTrimp: number;
   vo2max: number | null;
+}
+
+export type TrainingModelId =
+  | 'none'
+  | 'base'
+  | 'polarized'
+  | 'pyramidal'
+  | 'sweetspot'
+  | 'hiit'
+  | 'mixed';
+
+export interface WeeklyTrainingModel {
+  id: TrainingModelId;
+  label: string;
+  description: string;
+  lowPct: number;
+  modPct: number;
+  highPct: number;
+  lowMin: number;
+  modMin: number;
+  highMin: number;
+  totalMin: number;
+  totalKm: number;
+  runsCount: number;
+  usesHrData: boolean;
+}
+
+export interface TrainingLoadSummary {
+  headline: string;
+  tone: 'emerald' | 'sky' | 'amber' | 'rose' | 'neutral';
+  metricsOverview: string;
+  advice: string;
 }
 
 const ALPHA_ATL = 2 / (7 + 1); // 0.25
@@ -229,6 +263,11 @@ export function calculateRunalyzeAnalysis(
   const maxAtlRounded = Math.round(maxAtl);
   const maxCtlRounded = Math.round(maxCtl);
 
+  const lastPoint = fullSeries[fullSeries.length - 1];
+  const prev7Point = fullSeries[Math.max(0, fullSeries.length - 8)];
+  const atlDelta7 = lastPoint && prev7Point ? Math.round(lastPoint.atl - prev7Point.atl) : 0;
+  const ctlDelta7 = lastPoint && prev7Point ? Math.round(lastPoint.ctl - prev7Point.ctl) : 0;
+
   const atlPct = maxAtl > 0.5 ? Math.min(100, Math.round((atl / maxAtl) * 100)) : 0;
   const ctlPct = maxCtl > 0.5 ? Math.min(100, Math.round((ctl / maxCtl) * 100)) : 0;
 
@@ -276,6 +315,8 @@ export function calculateRunalyzeAnalysis(
       ctl: ctlRounded,
       maxCtl: maxCtlRounded,
       ctlPct,
+      atlDelta7,
+      ctlDelta7,
       tsb,
       tsbPct,
       acRatio,
@@ -296,3 +337,263 @@ export function calculateRunalyzeAnalysis(
 export function calculateRunalyzeMetrics(runs: RunnerRun[], profile: RunnerProfile): RunalyzeMetrics {
   return calculateRunalyzeAnalysis(runs, profile, 90).metrics;
 }
+
+export function calculateWeeklyTrainingModel(runs: RunnerRun[], profile: RunnerProfile): WeeklyTrainingModel {
+  const hrRest = Math.max(35, Math.min(100, Number(profile.hrRest) || 55));
+  const hrMax = Math.max(hrRest + 40, Math.min(225, Number(profile.hrMax) || 185));
+  const defaultZones = calculateDefaultHrZones(hrRest, hrMax);
+  const customList =
+    Array.isArray(profile.customHrZones) && profile.customHrZones.length === 5 ? profile.customHrZones : null;
+
+  const z3Zone = customList?.find((z) => z.id === 'Z3') || defaultZones[2];
+  const z5Zone = customList?.find((z) => z.id === 'Z5') || defaultZones[4];
+  const z3Min = Number.isFinite(z3Zone.hrMin) ? z3Zone.hrMin : defaultZones[2].hrMin;
+  const z5Min = Number.isFinite(z5Zone.hrMin) ? z5Zone.hrMin : defaultZones[4].hrMin;
+
+  const easyPaceSec = timeStringToSeconds(profile.easyPace || '05:30') || 330;
+
+  const today = new Date();
+  const todayNoon = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 12, 0, 0);
+  const todayMs = todayNoon.getTime();
+
+  let lowMin = 0;
+  let modMin = 0;
+  let highMin = 0;
+  let totalKm = 0;
+  let runsCount = 0;
+  let usesHrData = false;
+
+  for (const r of runs) {
+    const km = Number(r.km) || 0;
+    if (km <= 0) continue;
+    const rd = parseRunDate(r.date);
+    if (!rd) continue;
+
+    const runMs = new Date(rd.getFullYear(), rd.getMonth(), rd.getDate(), 12, 0, 0).getTime();
+    const daysFromToday = Math.round((todayMs - runMs) / 86400000);
+    if (daysFromToday < 0 || daysFromToday >= 7) continue;
+
+    runsCount++;
+    totalKm += km;
+
+    const sec = Number(r.sec) > 0 ? Number(r.sec) : Math.round(km * easyPaceSec);
+    const durMin = Math.max(1, sec / 60);
+
+    if (r.hrSamples && r.hrSamples.length >= 2) {
+      let sampleLow = 0;
+      let sampleMod = 0;
+      let sampleHigh = 0;
+      for (let i = 1; i < r.hrSamples.length; i++) {
+        const prev = r.hrSamples[i - 1];
+        const curr = r.hrSamples[i];
+        const dtMin = Math.max(0, (curr.sec - prev.sec) / 60);
+        if (dtMin <= 0 || dtMin > 15) continue;
+        const hr = (prev.hr + curr.hr) / 2;
+        if (hr < z3Min) sampleLow += dtMin;
+        else if (hr < z5Min) sampleMod += dtMin;
+        else sampleHigh += dtMin;
+      }
+      const sampleTotal = sampleLow + sampleMod + sampleHigh;
+      if (sampleTotal > 1) {
+        usesHrData = true;
+        lowMin += sampleLow;
+        modMin += sampleMod;
+        highMin += sampleHigh;
+        continue;
+      }
+    }
+
+    if (r.avgHr && r.avgHr > hrRest + 5) {
+      usesHrData = true;
+      if (r.avgHr < z3Min) {
+        lowMin += durMin;
+      } else if (r.avgHr < z5Min) {
+        if (r.type === 'tempo') {
+          lowMin += durMin * 0.2;
+          modMin += durMin * 0.8;
+        } else {
+          modMin += durMin;
+        }
+      } else {
+        lowMin += durMin * 0.15;
+        modMin += durMin * 0.25;
+        highMin += durMin * 0.6;
+      }
+      continue;
+    }
+
+    const paceSec = r.paceSec > 0 ? r.paceSec : sec / km;
+    if (r.type === 'race') {
+      lowMin += durMin * 0.15;
+      modMin += durMin * 0.45;
+      highMin += durMin * 0.4;
+    } else if (r.type === 'tempo') {
+      lowMin += durMin * 0.25;
+      modMin += durMin * 0.65;
+      highMin += durMin * 0.1;
+    } else if (paceSec > 0 && paceSec < easyPaceSec * 0.85) {
+      lowMin += durMin * 0.35;
+      modMin += durMin * 0.55;
+      highMin += durMin * 0.1;
+    } else if (paceSec > 0 && paceSec < easyPaceSec * 0.93) {
+      lowMin += durMin * 0.65;
+      modMin += durMin * 0.35;
+    } else {
+      lowMin += durMin;
+    }
+  }
+
+  const totalMin = lowMin + modMin + highMin;
+  if (runsCount === 0 || totalMin < 1) {
+    return {
+      id: 'none',
+      label: 'Brak aktywności',
+      description: 'W ostatnich 7 dniach nie zapisano biegów — spokojny rozruch w Z2 pomoże odbudować rytm.',
+      lowPct: 0,
+      modPct: 0,
+      highPct: 0,
+      lowMin: 0,
+      modMin: 0,
+      highMin: 0,
+      totalMin: 0,
+      totalKm: 0,
+      runsCount: 0,
+      usesHrData: false,
+    };
+  }
+
+  let lowPct = Math.round((lowMin / totalMin) * 100);
+  let modPct = Math.round((modMin / totalMin) * 100);
+  let highPct = Math.max(0, 100 - lowPct - modPct);
+  if (lowPct + modPct > 100) {
+    if (lowPct >= modPct) lowPct = 100 - modPct;
+    else modPct = 100 - lowPct;
+    highPct = 0;
+  }
+
+  let id: TrainingModelId = 'mixed';
+  let label = 'Mieszany';
+  let description =
+    'Równomierny podział czasu pomiędzy strefę tlenową, progową oraz odcinki wysokiej intensywności.';
+
+  if (lowPct >= 86 && modPct <= 12 && highPct <= 5) {
+    id = 'base';
+    label = 'Baza tlenowa (Z1–Z2)';
+    description =
+      'Zdecydowana przewaga spokojnego biegania tlenowego. Wzmacnia wydolność bazową i przygotowuje aparat ruchu pod większą objętość.';
+  } else if (lowPct >= 70 && highPct >= 10 && highPct >= modPct) {
+    id = 'polarized';
+    label = 'Spolaryzowany (80/20)';
+    description =
+      'Dużo lekkiego biegania w Z1–Z2 połączone z wyraźnymi bodźcami w Z5 i niewielką strefą środkową — mocny impuls dla VO2max.';
+  } else if (lowPct >= 62 && modPct >= 10 && modPct >= highPct) {
+    id = 'pyramidal';
+    label = 'Piramidalny';
+    description =
+      'Szeroka baza tlenowa w Z1–Z2, solidna warstwa tempowa w Z3–Z4 oraz mały dodatek szybkości w Z5 — klasyczny, zrównoważony układ.';
+  } else if (modPct >= 28 && modPct >= highPct) {
+    id = 'sweetspot';
+    label = 'Sweet Spot / Progowy';
+    description =
+      'Duży udział strefy Z3–Z4 (tempo maratońskie i próg). Skutecznie podnosi wytrzymałość tempową, ale kontroluj zmęczenie między akcentami.';
+  } else if (highPct >= 22 || modPct + highPct >= 52) {
+    id = 'hiit';
+    label = 'Wysokiej intensywności (HIIT)';
+    description =
+      'Duże zagęszczenie szybkich odcinków lub startów w tym tygodniu — zaplanuj 1–2 lekkie rozbiegania regeneracyjne w Z1–Z2.';
+  }
+
+  return {
+    id,
+    label,
+    description,
+    lowPct,
+    modPct,
+    highPct,
+    lowMin: Math.round(lowMin),
+    modMin: Math.round(modMin),
+    highMin: Math.round(highMin),
+    totalMin: Math.round(totalMin),
+    totalKm: Math.round(totalKm * 10) / 10,
+    runsCount,
+    usesHrData,
+  };
+}
+
+function formatSigned(n: number): string {
+  return n > 0 ? `+${n}` : String(n);
+}
+
+export function buildTrainingLoadSummary(
+  metrics: RunalyzeMetrics,
+  weeklyModel: WeeklyTrainingModel
+): TrainingLoadSummary {
+  const { ctl, atl, tsb, ctlPct, ctlDelta7, atlDelta7, acRatio, acStatus, monotonyPct, easyTrimpAcMin, easyTrimpAcMax } =
+    metrics;
+
+  let headline = 'Optymalny balans formy i obciążenia';
+  let tone: TrainingLoadSummary['tone'] = 'emerald';
+
+  if (ctl < 5 && atl < 5) {
+    headline = 'Budowanie podstawowej regularności';
+    tone = 'neutral';
+  } else if (acStatus === 'high') {
+    headline = 'Uwaga: gwałtowny skok obciążenia (A:C > 1,30)';
+    tone = 'rose';
+  } else if (tsb < -15) {
+    headline = 'Faza dużego obciążenia (TSB mocno ujemne)';
+    tone = 'amber';
+  } else if (tsb >= 5 && ctl >= 12) {
+    headline = 'Świeżość startowa i wysoka gotowość';
+    tone = 'emerald';
+  } else if (acStatus === 'under') {
+    headline = 'Faza regeneracji lub lżejszy tydzień';
+    tone = 'sky';
+  }
+
+  const ctlTrendText = ctlDelta7 === 0 ? 'bez zmian w 7 dni' : `${formatSigned(ctlDelta7)} w 7 dni`;
+  const atlTrendText = atlDelta7 === 0 ? 'bez zmian w 7 dni' : `${formatSigned(atlDelta7)} w 7 dni`;
+  const tsbStr = formatSigned(tsb);
+
+  let tsbMeaning = '';
+  if (tsb >= 8) {
+    tsbMeaning = `Dodatnie TSB (${tsbStr}) oznacza wysoką świeżość — dobry moment na sprawdzian, zawody lub mocny akcent.`;
+  } else if (tsb >= 0) {
+    tsbMeaning = `Lekko dodatnie TSB (${tsbStr}) daje komfortową świeżość przy zachowaniu rytmu treningowego.`;
+  } else if (tsb >= -12) {
+    tsbMeaning = `Umiarkowanie ujemne TSB (${tsbStr}) to zdrowa strefa produktywnego budowania wytrzymałości.`;
+  } else if (tsb >= -22) {
+    tsbMeaning = `Wyraźnie ujemne TSB (${tsbStr}) pokazuje kumulację zmęczenia z ostatnich treningów.`;
+  } else {
+    tsbMeaning = `Głęboko ujemne TSB (${tsbStr}) sygnalizuje wysokie obciążenie — potrzebujesz lżejszych dni na superkompensację.`;
+  }
+
+  const metricsOverview = `Wytrenowanie CTL wynosi ${ctl} (${ctlTrendText}, ${ctlPct}% Twojego szczytu), a zmęczenie z 7 dni ATL to ${atl} (${atlTrendText}). ${tsbMeaning}`;
+
+  let advice = '';
+  if (weeklyModel.runsCount === 0) {
+    advice = 'Zacznij od 30–45 min spokojnego biegu w strefie Z2, aby łagodnie pobudzić ATL bez przeciążenia.';
+  } else if (acStatus === 'high') {
+    advice = `Zmęczenie (ATL) urosło zbyt szybko względem bazy CTL (A:C ${acRatio.toFixed(2).replace('.', ',')}). Przez 1–2 dni postaw na odpoczynek lub krótki bieg Z1–Z2 poniżej ${easyTrimpAcMax} TRIMP.`;
+  } else if (tsb < -18) {
+    advice = `Zaplanuj 1–2 dni lekkiego rozbiegania w okolicach ${easyTrimpAcMin} TRIMP lub dzień wolny, aby TSB wróciło bliżej zakresu -10…0.`;
+  } else if (monotonyPct >= 200) {
+    advice = `Wysoka monotonia (${monotonyPct}%) oznacza bardzo podobne treningi dzień po dniu — zróżnicuj długość lub tempo jednostek, żeby zmniejszyć ryzyko przeciążeń.`;
+  } else if (tsb >= 6 && ctl >= 12) {
+    advice = `Świeżość sprzyja mocniejszemu bodźcowi. Jeśli nie startujesz w tym tygodniu, utrzymaj rytm jednostkami w przedziale ${easyTrimpAcMin}–${easyTrimpAcMax} TRIMP.`;
+  } else if (acStatus === 'under') {
+    advice = `Wskaźnik A:C (${acRatio.toFixed(2).replace('.', ',')}) jest poniżej 0,80 — jeśli nie jesteś w taperingu przed startem, dołóż spokojną jednostkę ${easyTrimpAcMin}–${easyTrimpAcMax} TRIMP w Z2.`;
+  } else if (weeklyModel.id === 'sweetspot' || weeklyModel.id === 'hiit') {
+    advice = `Tydzień miał sporo mocniejszej pracy (${weeklyModel.modPct + weeklyModel.highPct}% w Z3–Z5). Kolejne 1–2 biegi wykonaj spokojnie w Z2 (${easyTrimpAcMin}–${easyTrimpAcMax} TRIMP), by utrwalić adaptację.`;
+  } else {
+    advice = `Obciążenie mieści się w bezpiecznym zakresie A:C (0,80–1,30). Kolejna jednostka ok. ${easyTrimpAcMin}–${easyTrimpAcMax} TRIMP pozwoli dalej stabilnie budować CTL.`;
+  }
+
+  return {
+    headline,
+    tone,
+    metricsOverview,
+    advice,
+  };
+}
+
