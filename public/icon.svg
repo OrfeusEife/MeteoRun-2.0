@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="mr-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0ea5e9" />
+      <stop offset="55%" stop-color="#0284c7" />
+      <stop offset="100%" stop-color="#0c4a6e" />
+    </linearGradient>
+    <linearGradient id="mr-accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fef08a" />
+      <stop offset="100%" stop-color="#f59e0b" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#mr-bg)" />
+  <!-- Subtle atmospheric arc -->
+  <path
+    d="M 104 336 A 164 164 0 0 1 408 336"
+    fill="none"
+    stroke="rgba(255,255,255,0.22)"
+    stroke-width="24"
+    stroke-linecap="round"
+  />
+  <!-- Sun / Weather beacon -->
+  <circle cx="364" cy="148" r="44" fill="url(#mr-accent)" />
+  <!-- Dynamic pulse / terrain stride waveform -->
+  <path
+    d="M 96 312 L 176 312 L 222 198 L 284 356 L 332 248 L 366 312 L 416 312"
+    fill="none"
+    stroke="#ffffff"
+    stroke-width="34"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>
