@@ -1,0 +1,12 @@
+name = "meteorun-weather-proxy"
+main = "src/index.ts"
+compatibility_date = "2025-06-01"
+
+[vars]
+# Comma-separated list of allowed browser origins (CORS). Other origins get 403.
+ALLOWED_ORIGINS = "https://orfeuseife.github.io,https://ais-dev-4g5d5kkvoovww2aogieflx-237911412521.europe-west1.run.app,https://ais-pre-4g5d5kkvoovww2aogieflx-237911412521.europe-west1.run.app,http://localhost:3000,http://localhost:4173"
+
+# Forecast length requested from WeatherAPI (the app fills later days from Open-Meteo).
+FORECAST_DAYS = "4"
+
+# Secret (not stored here):  npx wrangler secret put WEATHER_API_KEY

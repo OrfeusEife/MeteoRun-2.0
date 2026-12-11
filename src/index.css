@@ -1,0 +1,645 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Outfit', system-ui, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    /* Default crisp daylight theme */
+    --bg-canvas: #f1f5f9;
+    --bg-gradient: linear-gradient(155deg, #f8fafc 0%, #eef4f9 55%, #e2ebf4 100%);
+    --surface: rgba(255, 255, 255, 0.92);
+    --surface-solid: #ffffff;
+    --surface-muted: #f8fafc;
+    --border-subtle: rgba(15, 23, 42, 0.09);
+    --border-strong: rgba(15, 23, 42, 0.16);
+    --text-primary: #0f172a;
+    --text-secondary: #3b495d;
+    --text-muted: #4f5e71;
+    --accent: #0284c7;
+    --accent-hover: #0369a1;
+    --accent-soft: rgba(2, 132, 199, 0.1);
+    --accent-contrast: #ffffff;
+    --header-bg: rgba(255, 255, 255, 0.85);
+    --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
+  }
+
+  /* Dynamic weather atmospheric canvas overrides in auto-day mode */
+  body.theme-auto.weather-clear:not(.is-night) {
+    --bg-gradient: linear-gradient(155deg, #f0f7fc 0%, #e1eff9 55%, #d2e7f5 100%);
+  }
+  body.theme-auto.weather-partly:not(.is-night) {
+    --bg-gradient: linear-gradient(155deg, #f3f7fa 0%, #e5eef5 55%, #dae5ee 100%);
+  }
+  body.theme-auto.weather-cloudy:not(.is-night) {
+    --bg-gradient: linear-gradient(155deg, #f1f4f7 0%, #e4e9ee 55%, #d7dfe6 100%);
+  }
+  body.theme-auto.weather-overcast:not(.is-night),
+  body.theme-auto.weather-rain:not(.is-night) {
+    --bg-gradient: linear-gradient(155deg, #e9eef3 0%, #dce3eb 55%, #cfd8e3 100%);
+  }
+  body.theme-auto.weather-snow:not(.is-night) {
+    --bg-gradient: linear-gradient(155deg, #f5f9fc 0%, #ebf2f8 55%, #e1ecf5 100%);
+  }
+  body.theme-auto.weather-fog:not(.is-night) {
+    --bg-gradient: linear-gradient(155deg, #eff2f5 0%, #e3e8ec 55%, #d8dfe4 100%);
+  }
+
+  /* Dark / Auto-Night */
+  body.theme-dark,
+  body.theme-auto.is-night,
+  body.theme-amoled {
+    --bg-canvas: #0b1120;
+    --bg-gradient: linear-gradient(155deg, #0b1120 0%, #0f172a 55%, #162033 100%);
+    --surface: rgba(15, 23, 42, 0.9);
+    --surface-solid: #111b2e;
+    --surface-muted: #162238;
+    --border-subtle: rgba(148, 163, 184, 0.14);
+    --border-strong: rgba(148, 163, 184, 0.24);
+    --text-primary: #f1f5f9;
+    --text-secondary: #cbd5e1;
+    --text-muted: #94a3b8;
+    --accent: #38bdf8;
+    --accent-hover: #0ea5e9;
+    --accent-soft: rgba(56, 189, 248, 0.14);
+    --accent-contrast: #082f49;
+    --header-bg: rgba(11, 17, 32, 0.86);
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25);
+  }
+
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-sans);
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--bg-gradient);
+    background-attachment: fixed;
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .font-mono-num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Subtle atmospheric cloud drift */
+@keyframes cloudDrift {
+  from {
+    transform: translate3d(105vw, 0, 0);
+  }
+  to {
+    transform: translate3d(-110%, 0, 0);
+  }
+}
+
+@keyframes sunPulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.75;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 0.95;
+  }
+}
+
+.cloud-drift {
+  animation: cloudDrift linear infinite;
+  will-change: transform;
+}
+
+.sun-pulse {
+  animation: sunPulse 7s ease-in-out infinite;
+}
+
+/* Surface Style Tokens & Card System (.meteo-card, .meteo-subcard) */
+.meteo-card {
+  border-radius: 1rem;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+.meteo-subcard {
+  border-radius: 0.75rem;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-solid);
+}
+
+/* 1. Nowoczesny (Modern) — crisp cobalt-azure studio palette */
+body.surface-modern,
+body.theme-auto.surface-modern:not(.is-night) {
+  --bg-canvas: #eef4fc;
+  --bg-gradient: linear-gradient(155deg, #f6f9fe 0%, #ebf2fc 55%, #dfeaf9 100%);
+  --surface: rgba(255, 255, 255, 0.96);
+  --surface-solid: #ffffff;
+  --surface-muted: #f1f5fc;
+  --header-bg: rgba(255, 255, 255, 0.9);
+  --border-subtle: rgba(37, 99, 235, 0.12);
+  --border-strong: rgba(37, 99, 235, 0.26);
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-soft: rgba(37, 99, 235, 0.11);
+  --accent-contrast: #ffffff;
+  --shadow-card: 0 4px 16px -4px rgba(37, 99, 235, 0.08), 0 1px 3px rgba(15, 23, 42, 0.05);
+}
+
+html.dark body.surface-modern,
+body.surface-modern.theme-dark,
+body.surface-modern.theme-auto.is-night {
+  --bg-canvas: #0b1121;
+  --bg-gradient: linear-gradient(155deg, #0b1121 0%, #101930 55%, #162240 100%);
+  --surface: rgba(17, 25, 46, 0.95);
+  --surface-solid: #11192e;
+  --surface-muted: #18233f;
+  --header-bg: rgba(11, 17, 33, 0.9);
+  --border-subtle: rgba(96, 165, 250, 0.16);
+  --border-strong: rgba(96, 165, 250, 0.3);
+  --accent: #60a5fa;
+  --accent-hover: #93c5fd;
+  --accent-soft: rgba(96, 165, 250, 0.16);
+  --accent-contrast: #081b3d;
+  --shadow-card: 0 4px 16px -4px rgba(0, 0, 0, 0.45);
+}
+
+body.surface-modern .meteo-card {
+  border-radius: 1rem;
+  box-shadow: var(--shadow-card);
+}
+
+/* 2. Aero Glass — deep translucent frost, specular gradient & bright edge highlight */
+body.surface-aero {
+  --surface: linear-gradient(155deg, rgba(255, 255, 255, 0.56) 0%, rgba(255, 255, 255, 0.24) 100%);
+  --surface-solid: rgba(255, 255, 255, 0.44);
+  --surface-muted: rgba(255, 255, 255, 0.26);
+  --header-bg: rgba(255, 255, 255, 0.48);
+  --border-subtle: rgba(255, 255, 255, 0.72);
+  --border-strong: rgba(255, 255, 255, 0.92);
+  --shadow-card: 0 14px 36px rgba(15, 23, 42, 0.11), inset 0 1.5px 0 rgba(255, 255, 255, 0.94);
+}
+
+html.dark body.surface-aero,
+body.surface-aero.theme-dark {
+  --surface: linear-gradient(155deg, rgba(15, 23, 42, 0.62) 0%, rgba(15, 23, 42, 0.34) 100%);
+  --surface-solid: rgba(20, 31, 56, 0.48);
+  --surface-muted: rgba(28, 42, 74, 0.36);
+  --header-bg: rgba(11, 17, 32, 0.52);
+  --border-subtle: rgba(255, 255, 255, 0.2);
+  --border-strong: rgba(255, 255, 255, 0.34);
+  --shadow-card: 0 16px 40px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+body.surface-aero .meteo-card,
+body.surface-aero header {
+  border-radius: 1.25rem;
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  backdrop-filter: blur(26px) saturate(190%);
+}
+
+body.surface-aero header {
+  border-radius: 0;
+}
+
+body.surface-aero .meteo-subcard {
+  border-radius: 0.9rem;
+  -webkit-backdrop-filter: blur(12px) saturate(150%);
+  backdrop-filter: blur(12px) saturate(150%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+html.dark body.surface-aero .meteo-subcard {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* 3. Bento Soft — large 28px pillow corners, borderless cards, deep soft shadows */
+body.surface-bento {
+  --surface: var(--surface-solid);
+  --border-subtle: transparent;
+  --shadow-card: 0 18px 38px -8px rgba(15, 23, 42, 0.11), 0 4px 12px -2px rgba(15, 23, 42, 0.05);
+}
+
+html.dark body.surface-bento {
+  --shadow-card: 0 20px 42px -8px rgba(0, 0, 0, 0.55), 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+body.surface-bento .meteo-card {
+  border-radius: 1.75rem;
+  border-color: transparent !important;
+  box-shadow: var(--shadow-card);
+}
+
+body.surface-bento .meteo-subcard {
+  border-radius: 1.25rem;
+  border-color: transparent !important;
+  background: var(--surface-muted);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+/* 4. Analityka Lab (hud) — crisp analytical dashboard, sharp 6px corners, dark slate header + teal-cyan accent */
+body.surface-hud,
+body.theme-auto.surface-hud:not(.is-night) {
+  --bg-canvas: #e7eef5;
+  --bg-gradient: linear-gradient(155deg, #eff4f9 0%, #e4ecf4 55%, #d6e2ee 100%);
+  --surface: rgba(255, 255, 255, 0.97);
+  --surface-solid: #ffffff;
+  --surface-muted: #f1f6f9;
+  --header-bg: rgba(28, 37, 49, 0.96);
+  --border-subtle: rgba(15, 23, 42, 0.13);
+  --border-strong: rgba(15, 23, 42, 0.24);
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #475569;
+  --accent: #0d7d73;
+  --accent-hover: #0a665e;
+  --accent-soft: rgba(13, 148, 136, 0.12);
+  --accent-contrast: #ffffff;
+  --shadow-card: 0 2px 6px rgba(15, 23, 42, 0.06);
+}
+
+html:not(.dark) body.surface-hud header,
+html:not(.dark) body.surface-hud .mobile-bottom-nav {
+  --surface-solid: #283444;
+  --surface-muted: #151c26;
+  --border-subtle: rgba(148, 163, 184, 0.22);
+  --border-strong: rgba(148, 163, 184, 0.36);
+  --text-primary: #f8fafc;
+  --text-secondary: #e2e8f0;
+  --text-muted: #cbd5e1;
+  --accent: #2dd4bf;
+  --accent-hover: #5eead4;
+  --accent-soft: rgba(45, 212, 191, 0.18);
+  --accent-contrast: #042f2e;
+}
+
+html:not(.dark) body.surface-hud header [role="dialog"],
+html:not(.dark) body.surface-hud header .fixed {
+  --surface-solid: #ffffff;
+  --surface-muted: #f1f6f9;
+  --border-subtle: rgba(15, 23, 42, 0.13);
+  --border-strong: rgba(15, 23, 42, 0.24);
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #475569;
+  --accent: #0d7d73;
+  --accent-hover: #0a665e;
+  --accent-soft: rgba(13, 148, 136, 0.12);
+  --accent-contrast: #ffffff;
+}
+
+html.dark body.surface-hud,
+body.surface-hud.theme-dark,
+body.surface-hud.theme-auto.is-night {
+  --bg-canvas: #0c1218;
+  --bg-gradient: linear-gradient(155deg, #0c1218 0%, #101923 55%, #14212d 100%);
+  --surface: rgba(19, 28, 38, 0.97);
+  --surface-solid: #131c26;
+  --surface-muted: #192532;
+  --header-bg: rgba(12, 18, 24, 0.94);
+  --border-subtle: rgba(45, 212, 191, 0.18);
+  --border-strong: rgba(45, 212, 191, 0.32);
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --accent: #2dd4bf;
+  --accent-hover: #5eead4;
+  --accent-soft: rgba(45, 212, 191, 0.16);
+  --accent-contrast: #042f2e;
+  --shadow-card: 0 4px 12px rgba(0, 0, 0, 0.36);
+}
+
+body.surface-hud header {
+  border-bottom: 2px solid #14b8a6;
+}
+
+body.surface-hud .meteo-card {
+  border-radius: 0.375rem;
+  border-width: 1px;
+  border-top-width: 2.5px;
+  border-top-color: var(--accent);
+  background: var(--surface-solid);
+  box-shadow: var(--shadow-card);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+body.surface-hud .meteo-subcard {
+  border-radius: 0.25rem;
+  border-width: 1px;
+  border-color: var(--border-subtle);
+  background: var(--surface-muted);
+}
+
+/* 5. Segment Pro — carbon-black header, crisp athletic cards & vivid flame-orange accent */
+body.surface-segment,
+body.theme-auto.surface-segment:not(.is-night) {
+  --bg-canvas: #f1f2f5;
+  --bg-gradient: linear-gradient(155deg, #f7f8fa 0%, #eff0f4 55%, #e6e8ee 100%);
+  --surface: rgba(255, 255, 255, 0.98);
+  --surface-solid: #ffffff;
+  --surface-muted: #f5f5f7;
+  --header-bg: rgba(20, 20, 23, 0.97);
+  --border-subtle: rgba(24, 24, 27, 0.1);
+  --border-strong: rgba(24, 24, 27, 0.22);
+  --text-primary: #18181b;
+  --text-secondary: #3f3f46;
+  --text-muted: #52525b;
+  --accent: #d93e00;
+  --accent-hover: #bf3600;
+  --accent-soft: rgba(252, 76, 2, 0.11);
+  --accent-contrast: #ffffff;
+  --shadow-card: 0 4px 16px -6px rgba(24, 24, 27, 0.08), 0 1px 3px rgba(24, 24, 27, 0.05);
+}
+
+html:not(.dark) body.surface-segment header,
+html:not(.dark) body.surface-segment .mobile-bottom-nav {
+  --surface-solid: #232328;
+  --surface-muted: #141417;
+  --border-subtle: rgba(255, 255, 255, 0.14);
+  --border-strong: rgba(255, 255, 255, 0.28);
+  --text-primary: #fafafa;
+  --text-secondary: #e4e4e7;
+  --text-muted: #d4d4d8;
+  --accent: #ff5c1a;
+  --accent-hover: #ff7740;
+  --accent-soft: rgba(255, 92, 26, 0.2);
+  --accent-contrast: #160702;
+}
+
+html:not(.dark) body.surface-segment header [role="dialog"],
+html:not(.dark) body.surface-segment header .fixed {
+  --surface-solid: #ffffff;
+  --surface-muted: #f5f5f7;
+  --border-subtle: rgba(24, 24, 27, 0.1);
+  --border-strong: rgba(24, 24, 27, 0.22);
+  --text-primary: #18181b;
+  --text-secondary: #3f3f46;
+  --text-muted: #52525b;
+  --accent: #d93e00;
+  --accent-hover: #bf3600;
+  --accent-soft: rgba(252, 76, 2, 0.11);
+  --accent-contrast: #ffffff;
+}
+
+html.dark body.surface-segment,
+body.surface-segment.theme-dark,
+body.surface-segment.theme-auto.is-night {
+  --bg-canvas: #0e0e11;
+  --bg-gradient: linear-gradient(155deg, #0e0e11 0%, #141418 55%, #19191f 100%);
+  --surface: rgba(26, 26, 31, 0.97);
+  --surface-solid: #1a1a1f;
+  --surface-muted: #23232a;
+  --header-bg: rgba(14, 14, 17, 0.96);
+  --border-subtle: rgba(255, 255, 255, 0.11);
+  --border-strong: rgba(255, 107, 43, 0.38);
+  --text-primary: #f4f4f5;
+  --text-secondary: #d4d4d8;
+  --text-muted: #a1a1aa;
+  --accent: #ff6b2b;
+  --accent-hover: #ff8552;
+  --accent-soft: rgba(255, 107, 43, 0.17);
+  --accent-contrast: #190902;
+  --shadow-card: 0 8px 24px -10px rgba(0, 0, 0, 0.6);
+}
+
+body.surface-segment header {
+  border-bottom: 2.5px solid #fc4c02;
+}
+
+html:not(.dark) body.surface-hud header nav .text-amber-700,
+html:not(.dark) body.surface-hud header > div > div > button.text-amber-600,
+html:not(.dark) body.surface-segment header nav .text-amber-700,
+html:not(.dark) body.surface-segment header > div > div > button.text-amber-600 {
+  color: #fcd34d;
+}
+
+html:not(.dark) body.surface-hud header nav .text-red-600,
+html:not(.dark) body.surface-hud header > div > div > button.text-red-600,
+html:not(.dark) body.surface-hud header > div > div > div > button.text-red-600,
+html:not(.dark) body.surface-segment header nav .text-red-600,
+html:not(.dark) body.surface-segment header > div > div > button.text-red-600,
+html:not(.dark) body.surface-segment header > div > div > div > button.text-red-600 {
+  color: #fca5a5;
+}
+
+body.surface-segment .meteo-card {
+  border-radius: 0.75rem;
+  border-width: 1px;
+  background: var(--surface-solid);
+  box-shadow: var(--shadow-card);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+body.surface-segment .meteo-subcard {
+  border-radius: 0.5rem;
+  border-width: 1px;
+  border-color: var(--border-subtle);
+  background: var(--surface-muted);
+}
+
+/* 6. Minimal / Flat — crisp Swiss-paper grid, 0 shadow, 0 blur, forest emerald accent */
+body.surface-minimal,
+body.theme-auto.surface-minimal:not(.is-night) {
+  --bg-canvas: #f4f5f3;
+  --bg-gradient: linear-gradient(180deg, #f7f8f6 0%, #eff1ee 100%);
+  --surface: #ffffff;
+  --surface-solid: #ffffff;
+  --surface-muted: #f4f6f4;
+  --header-bg: rgba(255, 255, 255, 0.97);
+  --shadow-card: none;
+  --border-subtle: rgba(24, 24, 27, 0.14);
+  --border-strong: rgba(21, 128, 61, 0.38);
+  --text-primary: #141715;
+  --text-secondary: #363d38;
+  --text-muted: #4b554e;
+  --accent: #15803d;
+  --accent-hover: #166534;
+  --accent-soft: rgba(21, 128, 61, 0.1);
+  --accent-contrast: #ffffff;
+}
+
+html.dark body.surface-minimal,
+body.surface-minimal.theme-dark,
+body.surface-minimal.theme-auto.is-night {
+  --bg-canvas: #101311;
+  --bg-gradient: linear-gradient(180deg, #101311 0%, #151916 100%);
+  --surface: #181c19;
+  --surface-solid: #181c19;
+  --surface-muted: #202622;
+  --header-bg: rgba(16, 19, 17, 0.96);
+  --border-subtle: rgba(148, 163, 184, 0.2);
+  --border-strong: rgba(74, 222, 128, 0.36);
+  --text-primary: #f0f4f1;
+  --text-secondary: #cbd5ce;
+  --text-muted: #93a197;
+  --accent: #4ade80;
+  --accent-hover: #86efac;
+  --accent-soft: rgba(74, 222, 128, 0.15);
+  --accent-contrast: #052e16;
+}
+
+body.surface-minimal .meteo-card {
+  border-radius: 0.375rem;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background: var(--surface-solid);
+}
+
+body.surface-minimal .meteo-subcard {
+  border-radius: 0.25rem;
+  box-shadow: none !important;
+  background: transparent;
+}
+
+/* AMOLED UHD — true #000000 pitch-black OLED canvas, razor-sharp hairlines & peak UHD contrast */
+html.dark body.theme-amoled {
+  --bg-canvas: #000000;
+  --bg-gradient: #000000;
+  --surface: rgba(7, 7, 9, 0.98);
+  --surface-solid: #060608;
+  --surface-muted: #0e0e13;
+  --header-bg: rgba(0, 0, 0, 0.94);
+  --border-subtle: rgba(255, 255, 255, 0.14);
+  --border-strong: rgba(255, 255, 255, 0.28);
+  --text-primary: #ffffff;
+  --text-secondary: #e2e8f0;
+  --text-muted: #9ca3af;
+  --shadow-card: none;
+}
+
+html.dark body.surface-aero.theme-amoled {
+  --surface: linear-gradient(155deg, rgba(18, 18, 24, 0.72) 0%, rgba(4, 4, 7, 0.56) 100%);
+  --surface-solid: rgba(12, 12, 16, 0.8);
+  --surface-muted: rgba(20, 20, 28, 0.68);
+  --header-bg: rgba(0, 0, 0, 0.78);
+  --border-subtle: rgba(255, 255, 255, 0.22);
+  --border-strong: rgba(255, 255, 255, 0.36);
+  --shadow-card: 0 12px 32px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+html.dark body.surface-bento.theme-amoled {
+  --surface: #0a0a0e;
+  --surface-solid: #0a0a0e;
+  --surface-muted: #13131a;
+  --border-subtle: rgba(255, 255, 255, 0.11);
+}
+
+html.dark body.surface-bento.theme-amoled .meteo-card {
+  border-color: rgba(255, 255, 255, 0.11) !important;
+}
+
+@keyframes panelFadeSlide {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.panel-enter {
+  animation: panelFadeSlide 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+body.surface-aero .meteo-card,
+body.surface-bento .meteo-card,
+body.surface-segment .meteo-card {
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease;
+}
+
+@media (hover: hover) {
+  body.surface-aero .meteo-card:hover,
+  body.surface-bento .meteo-card:hover {
+    transform: translate3d(0, -1px, 0);
+  }
+  body.surface-segment .meteo-card:hover {
+    border-color: var(--border-strong);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cloud-drift,
+  .sun-pulse,
+  .panel-enter {
+    animation: none !important;
+  }
+  body.surface-aero .meteo-card,
+  body.surface-bento .meteo-card,
+  body.surface-segment .meteo-card {
+    transition: none !important;
+  }
+}
+
+/* Custom thin scrollbars */
+.thin-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 9999px;
+}
+
+/* Dedicated Mobile App Mode Styling */
+body.mobile-app-mode {
+  background-attachment: scroll;
+  overscroll-behavior-y: contain;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body.mobile-app-mode header {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+body.mobile-app-mode .meteo-card {
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+body.mobile-app-mode.surface-aero .meteo-card {
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+}
+
+body.mobile-app-mode.surface-bento .meteo-card {
+  border-radius: 1.35rem;
+}
+
+body.mobile-app-mode.surface-bento .meteo-subcard {
+  border-radius: 1rem;
+}
+
+.mobile-bottom-nav {
+  background: var(--header-bg);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  backdrop-filter: blur(18px) saturate(180%);
+  padding-bottom: max(0.45rem, env(safe-area-inset-bottom, 0px));
+}
+
