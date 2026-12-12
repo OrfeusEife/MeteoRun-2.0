@@ -339,7 +339,7 @@ export type VoivodeshipId =
 
 export type RegionalAlertSeverity = 'high' | 'medium' | 'low' | 'info';
 
-export type RegionalAlertCategory = 'meteo' | 'hydro' | 'air' | 'road' | 'general' | 'water';
+export type RegionalAlertCategory = 'meteo' | 'hydro' | 'air' | 'road' | 'general' | 'water' | 'security';
 
 export interface RegionalAlert {
   id: string;

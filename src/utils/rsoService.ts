@@ -34,6 +34,7 @@ export const CATEGORY_LABELS: Record<RegionalAlertCategory, string> = {
   road: 'Drogowe',
   general: 'Ogólne / Bezpieczeństwo',
   water: 'Woda pitna',
+  security: 'Bezpieczeństwo (RCB)',
 };
 
 const TERYT_TO_ID: Record<string, VoivodeshipId> = Object.fromEntries(
@@ -161,6 +162,11 @@ function isNotExpired(validTo: string | undefined): boolean {
   return ts >= Date.now();
 }
 
+/** True for a security communiqué that announces the end of the threat (e.g. "ALERT RCB ZAKOŃCZENIE"). */
+export function isSecurityAllClear(alert: RegionalAlert): boolean {
+  return /zakonczen|zakonczyl|odwolan|koniec alarmu/.test(normalizePl(`${alert.title} ${alert.shortcut}`));
+}
+
 /** A notice is shown until it ends (upcoming ones are shown too). */
 export function isNoticeCurrent(alert: RegionalAlert, nowMs = Date.now()): boolean {
   if (!alert.validTo || String(alert.validTo).startsWith('9999-')) return true;
@@ -245,12 +251,19 @@ function classifyRsoItem(item: RawRsoNewsItem): {
     degree = 1;
   }
 
+  // Civil-protection / security communiqués (e.g. RCB alerts about air attacks on Ukraine, scrambled aircraft)
+  // are neither meteo nor air quality, although they contain words like "powietrzny".
+  const isSecurity =
+    /\b(atak\w*\s+(powietrzn|rakiet|dron|lotnicz|zbrojn)|alarm\w*\s+powietrzn|przestrzen\w*\s+powietrzn|naruszeni\w+\s+(polskiej\s+)?(przestrzeni|granic)|poderwan\w+|mysliw\w+|lotnictw\w+|rakiet\w+|dron(y|ow|ami|em|a)?\b|schron\w*|zagrozeni\w+\s+atak\w*|ostrzezeni\w+\s+(przed\s+)?atak\w*)/.test(hay);
+
   let category: RegionalAlertCategory = 'general';
   // "zanieczyszczenie" alone also appears in drinking-water notices, which are not air-quality alerts
   // (and are not meteo either), so it only counts as air when the text does not talk about water.
   const mentionsWater = /\b(wod[aeyuąę]|wodoci|kranow|studn)/.test(hay);
   const mentionsAir = hay.includes('pm10') || hay.includes('pm2') || hay.includes('smog') || hay.includes('powietrz');
-  if (mentionsAir || (hay.includes('zanieczyszczeni') && !mentionsWater)) {
+  if (isSecurity) {
+    category = 'security';
+  } else if (mentionsAir || (hay.includes('zanieczyszczeni') && !mentionsWater)) {
     category = 'air';
   } else if (
     mentionsWater &&

@@ -33,6 +33,7 @@ import {
 import { AlertHazardBadge, mapWeatherApiSeverity } from './AlertHazardBadge';
 import { PolandRsoMapWidget } from './PolandRsoMapWidget';
 import { RegionalNotices } from './RegionalNotices';
+import { SecurityAlerts } from './SecurityAlerts';
 import { ModelHintsCard } from './ModelHintsCard';
 import { buildSlipperyHint, buildStormHint } from '../utils/modelHints';
 import { ReorderableBlock } from './ReorderableBlock';
@@ -255,6 +256,9 @@ export function WarningsSection({
       (n) => n.provinces.includes(currentLocationProvince) && isNoticeCurrent(n, nowTs)
     );
   }, [rsoState.notices, currentLocationProvince, isPoland, nowTs]);
+  // Security communiqués (RCB) get their own prominent card; everything else stays in "other notices".
+  const securityAlerts = useMemo(() => provinceNotices.filter((n) => n.category === 'security'), [provinceNotices]);
+  const otherNotices = useMemo(() => provinceNotices.filter((n) => n.category !== 'security'), [provinceNotices]);
   const ongoingWeatherAlertsCount = !isPoland
     ? relevantAlerts.filter((a) => {
         const effMs = a.effective ? new Date(a.effective).getTime() : NaN;
@@ -680,6 +684,12 @@ export function WarningsSection({
         )}
       </div>
 
+      <SecurityAlerts
+        alerts={securityAlerts}
+        provinceName={currentLocationProvince ? VOIVODESHIP_BY_ID[currentLocationProvince]?.displayName : undefined}
+        nowTs={nowTs}
+      />
+
       {verticalSidebar ? (
         <div className="flex flex-col gap-4">
           {widgetOrder.map((wid, idx) => (
@@ -700,7 +710,7 @@ export function WarningsSection({
             </ReorderableBlock>
           ))}
           <RegionalNotices
-            notices={provinceNotices}
+            notices={otherNotices}
             provinceName={currentLocationProvince ? VOIVODESHIP_BY_ID[currentLocationProvince]?.displayName : undefined}
             nowTs={nowTs}
           />
@@ -743,7 +753,7 @@ export function WarningsSection({
             );
           })}
           <RegionalNotices
-            notices={provinceNotices}
+            notices={otherNotices}
             provinceName={currentLocationProvince ? VOIVODESHIP_BY_ID[currentLocationProvince]?.displayName : undefined}
             nowTs={nowTs}
             className={mobileMode ? 'sm:col-span-2' : 'md:col-span-2 lg:col-span-1'}
