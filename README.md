@@ -6,8 +6,8 @@ kilometraż, kalendarz startów, zużycie butów, import aktywności (FIT/GPX), 
 ## Uruchomienie lokalnie
 
 ```bash
-bun install        # lub npm install
-bun run dev        # http://localhost:3000
+npm install
+npm run dev        # http://localhost:3000
 ```
 
 ## Architektura
