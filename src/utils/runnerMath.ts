@@ -527,11 +527,105 @@ export function generateWeatherSummaryText(fd: WeatherForecastDay | undefined): 
   return `W ciągu doby temperatura od ${mnT}°C do ${mxT}°C. Prawdopodobieństwo deszczu wynosi ${rc}% (prognozowana suma opadów ok. ${pr.toFixed(1)} mm). Wiatr do ${w} km/h.`;
 }
 
+/** Daniels–Gilbert oxygen cost of running at speed v (m/min), ml/kg/min. */
+function danielsCost(v: number): number {
+  return -4.6 + 0.182258 * v + 0.000104 * v * v;
+}
+
+/** Fraction of VO2max sustainable for t minutes (Daniels–Gilbert). */
+function danielsPctVo2max(tMin: number): number {
+  return 0.8 + 0.1894393 * Math.exp(-0.012778 * tMin) + 0.2989558 * Math.exp(-0.1932605 * tMin);
+}
+
+/** VDOT ("effective VO2max") implied by a race result. Valid for roughly 3 km to the marathon. */
+export function vdotFromRace(distKm: number, sec: number): number | null {
+  if (!(distKm >= 3) || !(sec > 0)) return null;
+  const tMin = sec / 60;
+  const v = (distKm * 1000) / tMin;
+  const vdot = danielsCost(v) / danielsPctVo2max(tMin);
+  return Number.isFinite(vdot) && vdot > 15 && vdot < 90 ? vdot : null;
+}
+
+/** Race time (seconds) a runner with the given VDOT would run over distKm. */
+export function raceSecondsFromVdot(vdot: number, distKm: number): number {
+  let lo = Math.max(60, distKm * 100); // 600 m/min: far too fast
+  let hi = distKm * 3600; // 1 km/h: far too slow
+  for (let i = 0; i < 80; i++) {
+    const mid = (lo + hi) / 2;
+    const v = vdotFromRaceUnchecked(distKm, mid);
+    if (v > vdot) lo = mid;
+    else hi = mid;
+  }
+  return Math.round((lo + hi) / 2);
+}
+
+function vdotFromRaceUnchecked(distKm: number, sec: number): number {
+  const tMin = sec / 60;
+  return danielsCost((distKm * 1000) / tMin) / danielsPctVo2max(tMin);
+}
+
+export type EffortSource = 'race' | 'pb' | 'vo2' | 'log' | 'profile';
+
+export interface BestEffort {
+  distKm: number;
+  sec: number;
+  source: EffortSource;
+  /** Human-readable origin, e.g. "10 km 48:30". */
+  label?: string;
+}
+
+/**
+ * Reference effort used for pace zones, goal predictions and training plans.
+ * Priority: 1) a race result (race-type run from the last 180 days or a personal record),
+ * 2) a conservative VO2max estimate from heart rate, 3) logged runs (tempo/easy, adjusted by type),
+ * 4) the easy pace entered in the profile.
+ * Easy runs are intentionally NOT used while a race result or a VO2max estimate is available, because
+ * deriving zones from easy pace is circular (the zones would simply reproduce the pace you already run).
+ */
 export function getBestEquivalentEffort(
   runs: RunnerRun[],
   records: RunnerRecords,
-  profile: RunnerProfile
-): { distKm: number; sec: number; source: 'log' | 'pb' | 'profile' } {
+  profile: RunnerProfile,
+  vo2Estimate?: number | null
+): BestEffort {
+  const eq10k = (km: number, sec: number) => sec * Math.pow(10 / km, riegelK(km));
+
+  // 1) race evidence: race-type runs (last 180 days) and personal records
+  const race: (BestEffort & { eq10k: number })[] = [];
+  for (const r of runs) {
+    if (r.type !== 'race') continue;
+    const km = Number(r.km);
+    let sec = Number(r.sec);
+    if ((!sec || sec <= 0) && r.timeStr) sec = timeStringToSeconds(r.timeStr);
+    if (!km || isNaN(km) || km < 1 || !sec || sec <= 0) continue;
+    const dO = parseRunDate(r.date);
+    const dA = dO ? (Date.now() - dO.getTime()) / 86400000 : 60;
+    if (dA > 180) continue;
+    race.push({ distKm: km, sec, source: 'race', label: `${Math.round(km * 10) / 10} km ${secondsToTimeString(sec)}`, eq10k: eq10k(km, sec) });
+  }
+  const pm: { key: keyof RunnerRecords; d: number; name: string }[] = [
+    { key: 'd5k', d: 5, name: '5 km' },
+    { key: 'd10k', d: 10, name: '10 km' },
+    { key: 'd21k', d: 21.097, name: 'półmaraton' },
+    { key: 'd42k', d: 42.195, name: 'maraton' },
+  ];
+  for (const pb of pm) {
+    const s = timeStringToSeconds(records[pb.key]);
+    if (s > 0) race.push({ distKm: pb.d, sec: s, source: 'pb', label: `${pb.name} ${records[pb.key]}`, eq10k: eq10k(pb.d, s) });
+  }
+  if (race.length > 0) {
+    race.sort((a, b) => a.eq10k - b.eq10k);
+    const { eq10k: _unused, ...best } = race[0];
+    void _unused;
+    return best;
+  }
+
+  // 2) conservative VO2max estimate from heart rate
+  if (typeof vo2Estimate === 'number' && vo2Estimate >= 20 && vo2Estimate <= 80) {
+    return { distKm: 10, sec: raceSecondsFromVdot(vo2Estimate, 10), source: 'vo2', label: `VO2max ≈ ${vo2Estimate.toFixed(1).replace('.', ',')}` };
+  }
+
+  // 3) logged runs (tempo/easy), adjusted by run type
   const lc = runs
     .map((r) => {
       const km = Number(r.km);
@@ -551,27 +645,9 @@ export function getBestEquivalentEffort(
     })
     .filter((x): x is NonNullable<typeof x> => x !== null)
     .sort((a, b) => a.eq10k - b.eq10k);
+  if (lc.length > 0) return { distKm: lc[0].distKm, sec: lc[0].sec, source: 'log' };
 
-  if (lc.length > 0) return lc[0];
-
-  const pm: { key: keyof RunnerRecords; d: number }[] = [
-    { key: 'd5k', d: 5 },
-    { key: 'd10k', d: 10 },
-    { key: 'd21k', d: 21.097 },
-    { key: 'd42k', d: 42.195 },
-  ];
-  const pc: { distKm: number; sec: number; eq10k: number; source: 'pb' }[] = [];
-  for (const pb of pm) {
-    const s = timeStringToSeconds(records[pb.key]);
-    if (s > 0) {
-      pc.push({ distKm: pb.d, sec: s, source: 'pb', eq10k: s * Math.pow(10 / pb.d, riegelK(pb.d)) });
-    }
-  }
-  if (pc.length > 0) {
-    pc.sort((a, b) => a.eq10k - b.eq10k);
-    return pc[0];
-  }
-
+  // 4) profile easy pace
   const es = timeStringToSeconds(profile.easyPace || '05:30');
   const b = Math.max(180, es - 45);
   return { distKm: 10, sec: b * 10, source: 'profile' };

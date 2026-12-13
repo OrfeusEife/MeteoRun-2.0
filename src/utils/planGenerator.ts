@@ -312,7 +312,8 @@ function buildRawTrainingPlan(
   const surface: PlanSurface =
     input.surface === 'trail' ? 'trail' : input.surface === 'mixed' ? 'mixed' : 'road';
 
-  const bestEffort = getBestEquivalentEffort(runs, records, profile);
+  // Reference effort: race result > PB > conservative HR-based VO2max > logged runs (same rule as the runner hub).
+  const bestEffort = getBestEquivalentEffort(runs, records, profile, runalyze.vo2maxLow);
   const zones = calculateTrainingZones(profile, bestEffort);
   const easyPaceSec = timeStringToSeconds(profile.easyPace || '05:30') || 330;
   const recentWeekly = estimateRecentWeeklyKm(runs);

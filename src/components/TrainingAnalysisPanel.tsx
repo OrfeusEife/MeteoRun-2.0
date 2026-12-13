@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react';
 import { Activity, BarChart3, ChevronDown, ChevronUp, Compass, FileUp, HelpCircle, Layers, Lightbulb, Plus } from 'lucide-react';
-import type { RunnerProfile, RunnerRun } from '../types/meteo';
+import type { RunnerProfile, RunnerRecords, RunnerRun } from '../types/meteo';
 import { parseRunDate, secondsToTimeString } from '../utils/runnerMath';
 import {
   buildTrainingLoadSummary,
   calculateRunalyzeAnalysis,
   calculateWeeklyTrainingModel,
+  getRaceVdot,
+  MIN_HISTORY_DAYS,
 } from '../utils/trainingLoad';
 import { TrainingLoadChart } from './TrainingLoadChart';
 import { WorkoutTelemetryInspector } from './WorkoutTelemetryInspector';
@@ -13,6 +15,7 @@ import { WorkoutTelemetryInspector } from './WorkoutTelemetryInspector';
 interface TrainingAnalysisPanelProps {
   runs: RunnerRun[];
   profile: RunnerProfile;
+  records?: RunnerRecords;
   onOpenAddRun: () => void;
   onOpenImport: () => void;
   onSaveProfile: (p: RunnerProfile) => void;
@@ -27,6 +30,7 @@ function formatCommaNum(n: number, decimals = 2): string {
 export function TrainingAnalysisPanel({
   runs,
   profile,
+  records,
   onOpenAddRun,
   onOpenImport,
   onSaveProfile,
@@ -59,8 +63,6 @@ export function TrainingAnalysisPanel({
     let prevKm = 0;
     let prevSec = 0;
 
-    let easyKm = 0;
-
     let hrSumWeighted = 0;
     let hrKm = 0;
     let maxHrPeak = 0;
@@ -77,8 +79,6 @@ export function TrainingAnalysisPanel({
 
     for (const item of validRuns) {
       const { run, km, sec, dateObj } = item;
-
-      if (run.type !== 'tempo' && run.type !== 'race') easyKm += km;
 
       if (run.avgHr && run.avgHr > 30) {
         hrSumWeighted += run.avgHr * km;
@@ -118,9 +118,6 @@ export function TrainingAnalysisPanel({
     const prevPace = prevKm > 0 ? Math.round(prevSec / prevKm) : 0;
     const paceDeltaSec = recentPace > 0 && prevPace > 0 ? recentPace - prevPace : null;
 
-    const easyPct = totalKm > 0 ? Math.round((easyKm / totalKm) * 100) : 0;
-    const hardPct = totalKm > 0 ? Math.max(0, 100 - easyPct) : 0;
-
     const avgHr = hrKm > 0 ? Math.round(hrSumWeighted / hrKm) : null;
     const hrMaxRef = profile.hrMax || 185;
     const avgHrPct = avgHr ? Math.round((avgHr / hrMaxRef) * 100) : null;
@@ -141,8 +138,6 @@ export function TrainingAnalysisPanel({
       avgDistKm,
       recentPace,
       paceDeltaSec,
-      easyPct,
-      hardPct,
       avgHr,
       avgHrPct,
       maxHrPeak,
@@ -165,6 +160,19 @@ export function TrainingAnalysisPanel({
     () => calculateWeeklyTrainingModel(runs, profile),
     [runs, profile]
   );
+
+  // Intensity distribution from time in heart-rate zones over the last 30 days (not from run-type labels).
+  const intensity30 = useMemo(() => calculateWeeklyTrainingModel(runs, profile, 30), [runs, profile]);
+  const raceVdot = useMemo(() => getRaceVdot(runs, records), [runs, records]);
+  const enoughHistory = runalyze.hasEnoughHistory;
+  const vo2Range = useMemo(() => {
+    const lo = runalyze.vo2maxLow;
+    const hi = runalyze.vo2maxHigh;
+    if (lo === null || hi === null) return null;
+    const l = Math.round(lo);
+    const h = Math.round(hi);
+    return { text: l === h ? `≈ ${l}` : `≈ ${l}–${h}`, rangeOnly: l === h ? `≈ ${l}` : `${l}–${h}` };
+  }, [runalyze.vo2maxLow, runalyze.vo2maxHigh]);
 
   const loadSummary = useMemo(
     () => buildTrainingLoadSummary(runalyze, weeklyModel),
@@ -194,14 +202,21 @@ export function TrainingAnalysisPanel({
     },
   }[loadSummary.tone];
 
+  const easyPct30 = intensity30.lowPct;
+  const hardPct30 = intensity30.totalMin > 0 ? 100 - intensity30.lowPct : 0;
   const polarizationNote =
-    stats.totalRuns === 0
-      ? ''
-      : stats.easyPct >= 75
-      ? 'Zdrowy rozkład 80/20 — solidna baza tlenowa.'
-      : stats.easyPct >= 60
-      ? 'Sporo akcentów — pilnuj regeneracji po mocnych dniach.'
-      : 'Bardzo wysoka intensywność — dorzuć spokojne biegi Easy (Z2).';
+    intensity30.totalMin === 0
+      ? 'Brak biegów z ostatnich 30 dni.'
+      : !intensity30.usesHrData
+      ? 'Brak danych tętna: rozkład oszacowany z tempa i typu biegu (orientacyjnie).'
+      : hardPct30 <= 5
+      ? `Prawie wyłącznie Z1–Z2: solidna baza tlenowa${enoughHistory ? ', ale bez akcentów. Dodaj jeden bieg tempowy lub interwały.' : '.'}`
+      : hardPct30 <= 25
+      ? 'Blisko modelu 80/20: większość czasu spokojnie, resztę mocniej.'
+      : hardPct30 <= 40
+      ? 'Sporo pracy w Z3 i wyżej: pilnuj regeneracji po mocniejszych dniach.'
+      : 'Dużo pracy w Z3 i wyżej: dorzuć spokojne biegi w Z2.';
+  const polarizationSource = intensity30.totalMin === 0 ? '' : intensity30.usesHrSamples ? 'z próbek tętna' : intensity30.usesHrData ? 'ze średniego tętna biegów' : 'z tempa i typu biegu';
 
   const acStatusText =
     runalyze.acStatus === 'optimal'
@@ -302,15 +317,18 @@ export function TrainingAnalysisPanel({
                 </div>
 
                 <div className="meteo-subcard p-3">
-                  <div className="text-xs font-medium text-[var(--text-muted)]">Polaryzacja (Easy vs Mocne)</div>
+                  <div className="text-xs font-medium text-[var(--text-muted)]">Polaryzacja (Z1–Z2 vs Z3+, 30 dni)</div>
                   <div className="font-mono-num mt-1 text-lg font-bold text-[var(--text-primary)]">
-                    {stats.easyPct}% / {stats.hardPct}%
+                    {intensity30.totalMin > 0 ? `${easyPct30}% / ${hardPct30}%` : '—'}
                   </div>
                   <div className="mt-1.5 flex h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-muted)]">
-                    <div className="h-full bg-emerald-500" style={{ width: `${stats.easyPct}%` }} />
-                    <div className="h-full bg-orange-500" style={{ width: `${stats.hardPct}%` }} />
+                    <div className="h-full bg-emerald-500" style={{ width: `${easyPct30}%` }} />
+                    <div className="h-full bg-orange-500" style={{ width: `${hardPct30}%` }} />
                   </div>
                   <div className="mt-1 text-xs text-[var(--text-secondary)]">{polarizationNote}</div>
+                  {polarizationSource && (
+                    <div className="mt-0.5 text-xs text-[var(--text-muted)]">Rozkład czasu {polarizationSource}.</div>
+                  )}
                 </div>
 
                 <div className="meteo-subcard p-3">
@@ -368,10 +386,23 @@ export function TrainingAnalysisPanel({
                   {/* Efektywne VO2max & Kondycja maratońska */}
                   <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)] p-3">
                     <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-xs font-medium text-[var(--text-muted)]">Efektywne VO2max</span>
+                      <span className="text-xs font-medium text-[var(--text-muted)]">VO2max (szacunek)</span>
                       <span className="font-mono-num text-base font-bold text-[var(--accent)]">
-                        {runalyze.effectiveVo2max !== null ? formatCommaNum(runalyze.effectiveVo2max) : '—'}
+                        {raceVdot
+                          ? formatCommaNum(raceVdot.vdot, 1)
+                          : vo2Range
+                          ? vo2Range.text
+                          : '—'}
                       </span>
+                    </div>
+                    <div className="mt-0.5 text-xs leading-snug text-[var(--text-muted)]">
+                      {raceVdot
+                        ? `z wyniku: ${raceVdot.label}${vo2Range ? ` · z tętna ${vo2Range.rangeOnly}` : ''}`
+                        : vo2Range
+                        ? runalyze.vo2maxFromHr
+                          ? 'z tętna, orientacyjnie. Wpisz rekord życiowy, aby skalibrować.'
+                          : 'z tempa (bez tętna), bardzo orientacyjnie. Wpisz rekord życiowy, aby skalibrować.'
+                        : 'brak danych'}
                     </div>
                     <div className="mt-2.5 flex items-baseline justify-between gap-2 border-t border-[var(--border-subtle)] pt-2">
                       <span className="text-xs font-medium text-[var(--text-muted)]">Kondycja maratońska</span>
@@ -392,25 +423,46 @@ export function TrainingAnalysisPanel({
                     <div className="flex items-baseline justify-between gap-2">
                       <span className="text-xs font-medium text-[var(--text-muted)]">Zmęczenie (ATL · 7 dni)</span>
                       <span className="font-mono-num text-sm font-bold text-orange-600 dark:text-orange-400">
-                        {runalyze.atl} <span className="text-xs font-normal text-[var(--text-muted)]">/ {runalyze.maxAtl} ({runalyze.atlPct} %)</span>
+                        {runalyze.atl}{' '}
+                        {enoughHistory && (
+                          <span className="text-xs font-normal text-[var(--text-muted)]">/ {runalyze.maxAtl} ({runalyze.atlPct} %)</span>
+                        )}
                       </span>
                     </div>
-                    <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-solid)]">
-                      <div className="h-full rounded-full bg-orange-500" style={{ width: `${runalyze.atlPct}%` }} />
-                    </div>
+                    {enoughHistory && (
+                      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-solid)]">
+                        <div className="h-full rounded-full bg-orange-500" style={{ width: `${runalyze.atlPct}%` }} />
+                      </div>
+                    )}
 
                     <div className="mt-2.5 flex items-baseline justify-between gap-2 border-t border-[var(--border-subtle)] pt-2">
                       <span className="text-xs font-medium text-[var(--text-muted)]">Wytrenowanie (CTL · 42 dni)</span>
                       <span className="font-mono-num text-sm font-bold text-sky-600 dark:text-sky-400">
-                        {runalyze.ctl} <span className="text-xs font-normal text-[var(--text-muted)]">/ {runalyze.maxCtl} ({runalyze.ctlPct} %)</span>
+                        {runalyze.ctl}{' '}
+                        {enoughHistory && (
+                          <span className="text-xs font-normal text-[var(--text-muted)]">/ {runalyze.maxCtl} ({runalyze.ctlPct} %)</span>
+                        )}
                       </span>
                     </div>
-                    <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-solid)]">
-                      <div className="h-full rounded-full bg-sky-500" style={{ width: `${runalyze.ctlPct}%` }} />
-                    </div>
+                    {enoughHistory ? (
+                      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-solid)]">
+                        <div className="h-full rounded-full bg-sky-500" style={{ width: `${runalyze.ctlPct}%` }} />
+                      </div>
+                    ) : (
+                      <div className="mt-1 text-xs text-[var(--text-muted)]">wartości wstępne: za mało historii</div>
+                    )}
                   </div>
 
                   {/* TSB & A:C Ratio */}
+                  {!enoughHistory ? (
+                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)] p-3">
+                      <span className="text-xs font-medium text-[var(--text-muted)]">Równowaga stresu (TSB) i wskaźnik A:C</span>
+                      <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+                        Pojawią się po {MIN_HISTORY_DAYS} dniach historii (masz {runalyze.historyDays}). Wcześniej liczą się od
+                        zera i pokazywałyby fałszywe przeciążenie.
+                      </p>
+                    </div>
+                  ) : (
                   <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)] p-3">
                     <div className="flex items-baseline justify-between gap-2">
                       <span className="text-xs font-medium text-[var(--text-muted)]">Równowaga stresu (TSB)</span>
@@ -436,23 +488,28 @@ export function TrainingAnalysisPanel({
                     </div>
                     <div className={`mt-0.5 text-xs font-medium ${acStatusColor}`}>{acStatusText}</div>
                   </div>
+                  )}
 
                   {/* Easy TRIMP, Monotony & Training Strain */}
                   <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)] p-3">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-xs font-medium text-[var(--text-muted)]">Easy TRIMP</span>
-                      <span className="font-mono-num text-sm font-bold text-[var(--text-primary)]">
-                        {runalyze.easyTrimpForTsbZero}
-                      </span>
-                    </div>
-                    <div className="font-mono-num mt-0.5 text-xs leading-snug text-[var(--text-secondary)]">
-                      TSB = 0: <strong>{runalyze.easyTrimpForTsbZero}</strong> · A:C (0,80–1,30):{' '}
-                      <strong>
-                        {runalyze.easyTrimpAcMin} – {runalyze.easyTrimpAcMax}
-                      </strong>
-                    </div>
+                    {enoughHistory && runalyze.easyTrimpAcMax > 0 && (
+                      <>
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="text-xs font-medium text-[var(--text-muted)]">Easy TRIMP</span>
+                          <span className="font-mono-num text-sm font-bold text-[var(--text-primary)]">
+                            {runalyze.easyTrimpForTsbZero}
+                          </span>
+                        </div>
+                        <div className="font-mono-num mt-0.5 text-xs leading-snug text-[var(--text-secondary)]">
+                          TSB = 0: <strong>{runalyze.easyTrimpForTsbZero}</strong> · A:C (0,80–1,30):{' '}
+                          <strong>
+                            {runalyze.easyTrimpAcMin} – {runalyze.easyTrimpAcMax}
+                          </strong>
+                        </div>
+                      </>
+                    )}
 
-                    <div className="mt-2 flex items-baseline justify-between gap-2 border-t border-[var(--border-subtle)] pt-2">
+                    <div className={`flex items-baseline justify-between gap-2 ${enoughHistory && runalyze.easyTrimpAcMax > 0 ? 'mt-2 border-t border-[var(--border-subtle)] pt-2' : ''}`}>
                       <span className="text-xs font-medium text-[var(--text-muted)]">Monotonia</span>
                       <span className="font-mono-num text-sm font-bold text-[var(--text-primary)]">
                         {runalyze.monotonyPct} %
@@ -466,7 +523,13 @@ export function TrainingAnalysisPanel({
                 </div>
 
                 {/* 60 / 90 day CTL / ATL / TSB Trend Chart */}
-                <TrainingLoadChart trend={runalyzeTrend} />
+                {enoughHistory ? (
+                  <TrainingLoadChart trend={runalyzeTrend} />
+                ) : (
+                  <div className="mt-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)] p-3 text-xs text-[var(--text-secondary)]">
+                    Wykres formy i obciążenia (CTL, ATL, TSB) pojawi się po {MIN_HISTORY_DAYS} dniach historii treningów.
+                  </div>
+                )}
 
                 {/* CTL / ATL / TSB Summary, Advice & 7-day Weekly Training Model */}
                 <div className="mt-3 grid grid-cols-1 gap-2.5 lg:grid-cols-[1.35fr_1fr]">
@@ -484,10 +547,12 @@ export function TrainingAnalysisPanel({
                             {loadSummary.headline}
                           </span>
                         </div>
-                        <span className="font-mono-num text-xs text-[var(--text-muted)]">
-                          CTL {runalyze.ctlDelta7 > 0 ? `+${runalyze.ctlDelta7}` : runalyze.ctlDelta7} · ATL{' '}
-                          {runalyze.atlDelta7 > 0 ? `+${runalyze.atlDelta7}` : runalyze.atlDelta7} (7 dni)
-                        </span>
+                        {enoughHistory && (
+                          <span className="font-mono-num text-xs text-[var(--text-muted)]">
+                            CTL {runalyze.ctlDelta7 > 0 ? `+${runalyze.ctlDelta7}` : runalyze.ctlDelta7} · ATL{' '}
+                            {runalyze.atlDelta7 > 0 ? `+${runalyze.atlDelta7}` : runalyze.atlDelta7} (7 dni)
+                          </span>
+                        )}
                       </div>
 
                       <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
@@ -577,11 +642,14 @@ export function TrainingAnalysisPanel({
                 {showExplanations && (
                   <div className="mt-3 grid grid-cols-1 gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-solid)] p-3.5 text-xs text-[var(--text-secondary)] md:grid-cols-2">
                     <div>
-                      <strong className="text-[var(--text-primary)]">Efektywne VO2max &amp; Kondycja maratońska</strong>
+                      <strong className="text-[var(--text-primary)]">VO2max &amp; Kondycja maratońska</strong>
                       <p className="mt-0.5 leading-relaxed">
-                        Szacowany pułap tlenowy na podstawie relacji tempa i tętna z ostatnich biegów. Kondycja
-                        maratońska (%) pokazuje, na ile Twój aktualny kilometraż (42 dni) oraz najdłuższy bieg (70 dni)
-                        wystarczają do pełnego wykorzystania wyniku VO2max na dystansie maratonu.
+                        VO2max z tętna to zakres z dwóch metod przeliczania tętna (jako % tętna maksymalnego i jako % rezerwy
+                        tętna). Wynik mocno zależy od wpisanego tętna maksymalnego (5 uderzeń różnicy to ok. 2 jednostki
+                        VO2max), więc to szacunek, nie pomiar. Najpewniejszą kalibracją jest rekord życiowy lub wynik
+                        startu (wpisz go w Ustawieniach → Rekordy): wtedy VO2max i strefy tempa liczone są z niego.
+                        Kondycja maratońska (%) to gotowość objętościowa: Twój kilometraż (42 dni) i najdłuższy bieg
+                        (70 dni) względem tego, co zwykle potrzeba na maraton.
                       </p>
                     </div>
                     <div>
@@ -589,7 +657,8 @@ export function TrainingAnalysisPanel({
                       <p className="mt-0.5 leading-relaxed">
                         <strong>ATL</strong> to wykładnicza średnia ważona TRIMP z ostatnich 7 dni (krótkoterminowe
                         zmęczenie), a <strong>CTL</strong> z ostatnich 42 dni (długoterminowa forma). Wartość maksymalna
-                        to Twój historyczny szczyt, dzięki czemu widzisz aktualne obciążenie w procentach.
+                        to Twój historyczny szczyt, dzięki czemu widzisz aktualne obciążenie w procentach. Obie liczą się
+                        od zera, więc procenty i wskaźniki poniżej pojawiają się dopiero po {MIN_HISTORY_DAYS} dniach historii.
                       </p>
                     </div>
                     <div>

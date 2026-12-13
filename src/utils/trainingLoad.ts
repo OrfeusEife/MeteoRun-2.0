@@ -1,8 +1,19 @@
-import type { RunnerProfile, RunnerRun } from '../types/meteo';
-import { calculateDefaultHrZones, localDateStr, parseRunDate, timeStringToSeconds } from './runnerMath';
+import type { RunnerProfile, RunnerRecords, RunnerRun } from '../types/meteo';
+import { calculateDefaultHrZones, localDateStr, parseRunDate, secondsToTimeString, timeStringToSeconds, vdotFromRace } from './runnerMath';
+
+/** Load ratios (A:C, TSB, % of own peak) start from zero and are meaningless with less history than this. */
+export const MIN_HISTORY_DAYS = 28;
 
 export interface RunalyzeMetrics {
   effectiveVo2max: number | null;
+  /** Range of the HR-based VO2max estimate (two ways of converting heart rate: %HRmax and %heart-rate-reserve). */
+  vo2maxLow: number | null;
+  vo2maxHigh: number | null;
+  /** True when at least one run had real heart-rate data (otherwise the value comes from pace only). */
+  vo2maxFromHr: boolean;
+  /** Days since the first logged run. Load ratios (A:C, TSB) are not reliable before ~28 days. */
+  historyDays: number;
+  hasEnoughHistory: boolean;
   marathonShapePct: number;
   atl: number;
   maxAtl: number;
@@ -59,6 +70,8 @@ export interface WeeklyTrainingModel {
   totalKm: number;
   runsCount: number;
   usesHrData: boolean;
+  /** True when time-in-zone comes from per-second heart-rate samples (not only the run's average HR). */
+  usesHrSamples: boolean;
 }
 
 export interface TrainingLoadSummary {
@@ -113,7 +126,11 @@ export function calculateRunTrimp(run: RunnerRun, profile: RunnerProfile): numbe
   return durMin * dHr * 0.64 * Math.exp(k * dHr);
 }
 
-function estimateSingleRunVo2(run: RunnerRun, hrRest: number, hrMax: number): { vo2: number; hasRealHr: boolean } | null {
+function estimateSingleRunVo2(
+  run: RunnerRun,
+  hrRest: number,
+  hrMax: number
+): { vo2: number; vo2Alt: number; hasRealHr: boolean } | null {
   const km = Number(run.km) || 0;
   const sec = Number(run.sec) || 0;
   if (km < 1 || sec <= 60) return null;
@@ -126,9 +143,14 @@ function estimateSingleRunVo2(run: RunnerRun, hrRest: number, hrMax: number): { 
   const hasRealHr = Boolean(run.avgHr && run.avgHr > hrRest + 15 && hrMax > hrRest + 30);
 
   let pctVo2max: number;
+  let vo2Alt: number | null = null;
   if (hasRealHr && run.avgHr) {
+    // Method 1 (main): %HRmax -> %VO2max (Swain regression)
     const hrPct = Math.max(0.5, Math.min(1.02, run.avgHr / hrMax));
     pctVo2max = Math.max(0.42, Math.min(1.0, (hrPct - 0.37182) / 0.6463));
+    // Method 2: %heart-rate-reserve ~ %VO2-reserve (uses resting HR); usually gives a lower VO2max
+    const pctHrr = Math.max(0.3, Math.min(1.0, (run.avgHr - hrRest) / (hrMax - hrRest)));
+    vo2Alt = (vo2Cost - 3.5) / pctHrr + 3.5;
   } else {
     pctVo2max = Math.max(
       0.5,
@@ -138,7 +160,8 @@ function estimateSingleRunVo2(run: RunnerRun, hrRest: number, hrMax: number): { 
 
   const runVo2 = vo2Cost / pctVo2max;
   if (runVo2 < 20 || runVo2 > 90) return null;
-  return { vo2: runVo2, hasRealHr };
+  const alt = vo2Alt !== null && vo2Alt >= 20 && vo2Alt <= 90 ? vo2Alt : runVo2;
+  return { vo2: runVo2, vo2Alt: alt, hasRealHr };
 }
 
 export function calculateRunalyzeAnalysis(
@@ -162,7 +185,9 @@ export function calculateRunalyzeAnalysis(
   let totalRunsWithTrimp = 0;
 
   let vo2WeightedSum = 0;
+  let vo2AltWeightedSum = 0;
   let vo2WeightTotal = 0;
+  let firstRunMs = Infinity;
   let kmLast42Days = 0;
   let longestRunLast70Days = 0;
 
@@ -176,6 +201,8 @@ export function calculateRunalyzeAnalysis(
     const runDateStr = localDateStr(rd);
     const runMs = new Date(rd.getFullYear(), rd.getMonth(), rd.getDate(), 12, 0, 0).getTime();
     if (runMs > todayMs + 86400000) continue;
+
+    if (runMs < firstRunMs) firstRunMs = runMs;
 
     const trimp = calculateRunTrimp(r, profile);
     if (trimp > 0) {
@@ -195,6 +222,7 @@ export function calculateRunalyzeAnalysis(
       const qualityWeight = vo2Est.hasRealHr ? 1.5 : r.type === 'race' ? 1.3 : 0.7;
       const w = recencyWeight * qualityWeight;
       vo2WeightedSum += vo2Est.vo2 * w;
+      vo2AltWeightedSum += vo2Est.vo2Alt * w;
       vo2WeightTotal += w;
 
       const curDay = dailyVo2Map.get(runDateStr) || { wSum: 0, wTot: 0 };
@@ -297,6 +325,12 @@ export function calculateRunalyzeAnalysis(
   const effectiveVo2max =
     vo2WeightTotal > 0 ? Math.round((vo2WeightedSum / vo2WeightTotal) * 100) / 100 : null;
 
+  const vo2Mean = vo2WeightTotal > 0 ? vo2WeightedSum / vo2WeightTotal : null;
+  const vo2AltMean = vo2WeightTotal > 0 ? vo2AltWeightedSum / vo2WeightTotal : null;
+  const vo2maxLow = vo2Mean !== null && vo2AltMean !== null ? Math.round(Math.min(vo2Mean, vo2AltMean) * 100) / 100 : null;
+  const vo2maxHigh = vo2Mean !== null && vo2AltMean !== null ? Math.round(Math.max(vo2Mean, vo2AltMean) * 100) / 100 : null;
+  const historyDays = Number.isFinite(firstRunMs) ? Math.max(0, Math.round((todayMs - firstRunMs) / 86400000)) : 0;
+
   const vo2Ref = effectiveVo2max ?? 45;
   const targetWeeklyKm = Math.max(40, Math.min(110, vo2Ref * 1.4));
   const weeklyKm42Avg = kmLast42Days / 6;
@@ -308,6 +342,11 @@ export function calculateRunalyzeAnalysis(
   return {
     metrics: {
       effectiveVo2max,
+      vo2maxLow,
+      vo2maxHigh,
+      vo2maxFromHr: hasHrRunsCount > 0,
+      historyDays,
+      hasEnoughHistory: historyDays >= MIN_HISTORY_DAYS,
       marathonShapePct,
       atl: atlRounded,
       maxAtl: maxAtlRounded,
@@ -338,7 +377,50 @@ export function calculateRunalyzeMetrics(runs: RunnerRun[], profile: RunnerProfi
   return calculateRunalyzeAnalysis(runs, profile, 90).metrics;
 }
 
-export function calculateWeeklyTrainingModel(runs: RunnerRun[], profile: RunnerProfile): WeeklyTrainingModel {
+export interface RaceVdot {
+  vdot: number;
+  label: string;
+}
+
+/** Best VO2max-equivalent (VDOT) implied by a race result: race-type runs (last 365 days) and personal records. */
+export function getRaceVdot(runs: RunnerRun[], records: RunnerRecords | undefined): RaceVdot | null {
+  const candidates: RaceVdot[] = [];
+  const push = (distKm: number, sec: number, label: string) => {
+    const v = vdotFromRace(distKm, sec);
+    if (v !== null) candidates.push({ vdot: v, label });
+  };
+  for (const r of runs) {
+    if (r.type !== 'race') continue;
+    const km = Number(r.km);
+    let sec = Number(r.sec);
+    if ((!sec || sec <= 0) && r.timeStr) sec = timeStringToSeconds(r.timeStr);
+    const rd = parseRunDate(r.date);
+    if (!rd || !km || sec <= 0) continue;
+    if (Date.now() - rd.getTime() > 365 * 86400000) continue;
+    push(km, sec, `start ${Math.round(km * 10) / 10} km ${secondsToTimeString(sec)}`);
+  }
+  if (records) {
+    const pm: { key: keyof RunnerRecords; d: number; name: string }[] = [
+      { key: 'd5k', d: 5, name: '5 km' },
+      { key: 'd10k', d: 10, name: '10 km' },
+      { key: 'd21k', d: 21.097, name: 'półmaraton' },
+      { key: 'd42k', d: 42.195, name: 'maraton' },
+    ];
+    for (const pb of pm) {
+      const sec = timeStringToSeconds(records[pb.key]);
+      if (sec > 0) push(pb.d, sec, `rekord: ${pb.name} ${records[pb.key]}`);
+    }
+  }
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => b.vdot - a.vdot);
+  return candidates[0];
+}
+
+export function calculateWeeklyTrainingModel(
+  runs: RunnerRun[],
+  profile: RunnerProfile,
+  windowDays = 7
+): WeeklyTrainingModel {
   const hrRest = Math.max(35, Math.min(100, Number(profile.hrRest) || 55));
   const hrMax = Math.max(hrRest + 40, Math.min(225, Number(profile.hrMax) || 185));
   const defaultZones = calculateDefaultHrZones(hrRest, hrMax);
@@ -362,6 +444,7 @@ export function calculateWeeklyTrainingModel(runs: RunnerRun[], profile: RunnerP
   let totalKm = 0;
   let runsCount = 0;
   let usesHrData = false;
+  let usesHrSamples = false;
 
   for (const r of runs) {
     const km = Number(r.km) || 0;
@@ -371,7 +454,7 @@ export function calculateWeeklyTrainingModel(runs: RunnerRun[], profile: RunnerP
 
     const runMs = new Date(rd.getFullYear(), rd.getMonth(), rd.getDate(), 12, 0, 0).getTime();
     const daysFromToday = Math.round((todayMs - runMs) / 86400000);
-    if (daysFromToday < 0 || daysFromToday >= 7) continue;
+    if (daysFromToday < 0 || daysFromToday >= windowDays) continue;
 
     runsCount++;
     totalKm += km;
@@ -396,6 +479,7 @@ export function calculateWeeklyTrainingModel(runs: RunnerRun[], profile: RunnerP
       const sampleTotal = sampleLow + sampleMod + sampleHigh;
       if (sampleTotal > 1) {
         usesHrData = true;
+        usesHrSamples = true;
         lowMin += sampleLow;
         modMin += sampleMod;
         highMin += sampleHigh;
@@ -459,6 +543,7 @@ export function calculateWeeklyTrainingModel(runs: RunnerRun[], profile: RunnerP
       totalKm: 0,
       runsCount: 0,
       usesHrData: false,
+      usesHrSamples: false,
     };
   }
 
@@ -474,7 +559,9 @@ export function calculateWeeklyTrainingModel(runs: RunnerRun[], profile: RunnerP
   let id: TrainingModelId = 'mixed';
   let label = 'Mieszany';
   let description =
-    'Równomierny podział czasu pomiędzy strefę tlenową, progową oraz odcinki wysokiej intensywności.';
+    highPct >= 3
+      ? 'Równomierny podział czasu pomiędzy strefę tlenową, progową oraz odcinki wysokiej intensywności.'
+      : 'Czas rozłożony między strefę tlenową (Z1–Z2) i środkową (Z3–Z4), bez pracy w Z5.';
 
   if (lowPct >= 86 && modPct <= 12 && highPct <= 5) {
     id = 'base';
@@ -489,8 +576,9 @@ export function calculateWeeklyTrainingModel(runs: RunnerRun[], profile: RunnerP
   } else if (lowPct >= 62 && modPct >= 10 && modPct >= highPct) {
     id = 'pyramidal';
     label = 'Piramidalny';
-    description =
-      'Szeroka baza tlenowa w Z1–Z2, solidna warstwa tempowa w Z3–Z4 oraz mały dodatek szybkości w Z5 — klasyczny, zrównoważony układ.';
+    description = `Szeroka baza tlenowa w Z1–Z2 (${lowPct}%) i solidna warstwa tempowa w Z3–Z4 (${modPct}%)${
+      highPct >= 3 ? `, z niewielkim dodatkiem szybkości w Z5 (${highPct}%)` : ', bez pracy w Z5'
+    } — klasyczny, zrównoważony układ.`;
   } else if (modPct >= 28 && modPct >= highPct) {
     id = 'sweetspot';
     label = 'Sweet Spot / Progowy';
@@ -517,6 +605,7 @@ export function calculateWeeklyTrainingModel(runs: RunnerRun[], profile: RunnerP
     totalKm: Math.round(totalKm * 10) / 10,
     runsCount,
     usesHrData,
+    usesHrSamples,
   };
 }
 
@@ -530,6 +619,22 @@ export function buildTrainingLoadSummary(
 ): TrainingLoadSummary {
   const { ctl, atl, tsb, ctlPct, ctlDelta7, atlDelta7, acRatio, acStatus, monotonyPct, easyTrimpAcMin, easyTrimpAcMax } =
     metrics;
+
+  // Too little history: ATL/CTL start from zero, so A:C, TSB and "% of peak" would only reflect that cold start.
+  if (!metrics.hasEnoughHistory) {
+    const days = metrics.historyDays;
+    return {
+      headline: 'Za mało danych na ocenę obciążenia',
+      tone: 'neutral',
+      metricsOverview: `Masz ${days} ${days === 1 ? 'dzień' : 'dni'} historii treningów, a wiarygodna ocena wymaga co najmniej ${MIN_HISTORY_DAYS}. Wskaźniki ATL i CTL liczą się od zera, więc TSB i A:C byłyby teraz zawyżone i niczego nie mówiły o realnym przeciążeniu. Obciążenie z ostatnich 7 dni to ${atl} (wstępnie).`,
+      advice:
+        weeklyModel.runsCount === 0
+          ? 'Zacznij od 30–45 min spokojnego biegu w strefie Z2, aby łagodnie rozpocząć budowanie bazy.'
+          : 'Biegaj regularnie 2–3 razy w tygodniu, głównie spokojnie w Z2. Ocena obciążenia (A:C, TSB) pojawi się po 4 tygodniach historii.',
+    };
+  }
+
+  const trimpRange = easyTrimpAcMax > 0 ? `${easyTrimpAcMin}–${easyTrimpAcMax} TRIMP` : null;
 
   let headline = 'Optymalny balans formy i obciążenia';
   let tone: TrainingLoadSummary['tone'] = 'emerald';
@@ -574,19 +679,19 @@ export function buildTrainingLoadSummary(
   if (weeklyModel.runsCount === 0) {
     advice = 'Zacznij od 30–45 min spokojnego biegu w strefie Z2, aby łagodnie pobudzić ATL bez przeciążenia.';
   } else if (acStatus === 'high') {
-    advice = `Zmęczenie (ATL) urosło zbyt szybko względem bazy CTL (A:C ${acRatio.toFixed(2).replace('.', ',')}). Przez 1–2 dni postaw na odpoczynek lub krótki bieg Z1–Z2 poniżej ${easyTrimpAcMax} TRIMP.`;
+    advice = `Zmęczenie (ATL) urosło zbyt szybko względem bazy CTL (A:C ${acRatio.toFixed(2).replace('.', ',')}). ${trimpRange ? `Przez 1–2 dni postaw na odpoczynek lub krótki bieg Z1–Z2 poniżej ${easyTrimpAcMax} TRIMP.` : 'Przez 1–2 dni postaw na odpoczynek lub bardzo lekki, krótki trucht w Z1.'}`;
   } else if (tsb < -18) {
-    advice = `Zaplanuj 1–2 dni lekkiego rozbiegania w okolicach ${easyTrimpAcMin} TRIMP lub dzień wolny, aby TSB wróciło bliżej zakresu -10…0.`;
+    advice = `Zaplanuj 1–2 dni lekkiego rozbiegania${easyTrimpAcMin > 0 ? ` w okolicach ${easyTrimpAcMin} TRIMP` : ''} lub dzień wolny, aby TSB wróciło bliżej zakresu -10…0.`;
   } else if (monotonyPct >= 200) {
     advice = `Wysoka monotonia (${monotonyPct}%) oznacza bardzo podobne treningi dzień po dniu — zróżnicuj długość lub tempo jednostek, żeby zmniejszyć ryzyko przeciążeń.`;
   } else if (tsb >= 6 && ctl >= 12) {
-    advice = `Świeżość sprzyja mocniejszemu bodźcowi. Jeśli nie startujesz w tym tygodniu, utrzymaj rytm jednostkami w przedziale ${easyTrimpAcMin}–${easyTrimpAcMax} TRIMP.`;
+    advice = `Świeżość sprzyja mocniejszemu bodźcowi. Jeśli nie startujesz w tym tygodniu, utrzymaj rytm${trimpRange ? ` jednostkami w przedziale ${trimpRange}` : ' spokojnymi jednostkami'}.`;
   } else if (acStatus === 'under') {
-    advice = `Wskaźnik A:C (${acRatio.toFixed(2).replace('.', ',')}) jest poniżej 0,80 — jeśli nie jesteś w taperingu przed startem, dołóż spokojną jednostkę ${easyTrimpAcMin}–${easyTrimpAcMax} TRIMP w Z2.`;
+    advice = `Wskaźnik A:C (${acRatio.toFixed(2).replace('.', ',')}) jest poniżej 0,80 — jeśli nie jesteś w taperingu przed startem, dołóż spokojną jednostkę${trimpRange ? ` ${trimpRange}` : ''} w Z2.`;
   } else if (weeklyModel.id === 'sweetspot' || weeklyModel.id === 'hiit') {
-    advice = `Tydzień miał sporo mocniejszej pracy (${weeklyModel.modPct + weeklyModel.highPct}% w Z3–Z5). Kolejne 1–2 biegi wykonaj spokojnie w Z2 (${easyTrimpAcMin}–${easyTrimpAcMax} TRIMP), by utrwalić adaptację.`;
+    advice = `Tydzień miał sporo mocniejszej pracy (${weeklyModel.modPct + weeklyModel.highPct}% w Z3–Z5). Kolejne 1–2 biegi wykonaj spokojnie w Z2${trimpRange ? ` (${trimpRange})` : ''}, by utrwalić adaptację.`;
   } else {
-    advice = `Obciążenie mieści się w bezpiecznym zakresie A:C (0,80–1,30). Kolejna jednostka ok. ${easyTrimpAcMin}–${easyTrimpAcMax} TRIMP pozwoli dalej stabilnie budować CTL.`;
+    advice = `Obciążenie mieści się w bezpiecznym zakresie A:C (0,80–1,30). ${trimpRange ? `Kolejna jednostka ok. ${trimpRange} pozwoli dalej stabilnie budować CTL.` : 'Utrzymuj regularny rytm, aby stabilnie budować CTL.'}`;
   }
 
   return {

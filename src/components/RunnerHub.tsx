@@ -287,7 +287,9 @@ export function RunnerHub({
     ? getRunningGear(current.feelslike_c, current.precip_mm, current.wind_kph, current.is_day !== 0)
     : { top: '—', bot: '—', acc: '—' };
 
-  const bestEffort = getBestEquivalentEffort(runs, records, profile);
+  // Reference effort for zones/predictions: race result > PB > conservative HR-based VO2max > logged runs.
+  const runalyzeResult = calculateRunalyzeAnalysis(runs, profile, 90);
+  const bestEffort = getBestEquivalentEffort(runs, records, profile, runalyzeResult.metrics.vo2maxLow);
   const trainingZones = calculateTrainingZones(profile, bestEffort);
   const predictorTargets: { name: string; d: number; key: keyof RunnerRecords }[] = [
     { name: '1 km', d: 1, key: 'd1k' },
@@ -358,7 +360,6 @@ export function RunnerHub({
       })
     : null;
 
-  const runalyzeResult = calculateRunalyzeAnalysis(runs, profile, 90);
   const adjustedEasySec = baseEasySec + Math.max(0, paceAdj);
   const quickOutfitSummary = current
     ? `Sugerowany strój: ${gear.top}, ${gear.bot}, dodatki: ${gear.acc}.`
@@ -734,6 +735,7 @@ export function RunnerHub({
             <TrainingAnalysisPanel
               runs={runs}
               profile={profile}
+              records={records}
               onOpenAddRun={onOpenAddRun}
               onOpenImport={onOpenImportActivities}
               onSaveProfile={onSaveProfile}
@@ -1146,10 +1148,14 @@ export function RunnerHub({
                   Prognoza Biegów i Twoje Rekordy (PB)
                 </h3>
                 <p className="text-xs text-[var(--text-muted)]">
-                  {bestEffort.source === 'log'
-                    ? 'Model Riegela z Twoich biegów z ostatnich 90 dni (PB jako referencja)'
+                  {bestEffort.source === 'race'
+                    ? `Model Riegela na bazie wyniku startu (${bestEffort.label}). Strefy tempa też z niego wynikają.`
                     : bestEffort.source === 'pb'
-                    ? 'Model Riegela na bazie Twoich rekordów życiowych'
+                    ? `Model Riegela na bazie Twojego rekordu (${bestEffort.label}). Strefy tempa też z niego wynikają.`
+                    : bestEffort.source === 'vo2'
+                    ? `Ostrożne oszacowanie z VO2max z tętna (${bestEffort.label}, dolna granica zakresu). Wpisz rekord, aby uzyskać dokładniejsze strefy.`
+                    : bestEffort.source === 'log'
+                    ? 'Orientacyjnie z Twoich biegów z ostatnich 90 dni (brak wyniku startu i danych tętna). Wpisz rekord, aby uzyskać dokładniejsze strefy.'
                     : 'Prognoza orientacyjna na podstawie tempa Easy z profilu'}
                 </p>
               </div>
