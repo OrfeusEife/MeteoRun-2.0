@@ -48,6 +48,3 @@ Lokalnie: `npx wrangler dev` (klucz w `worker/.dev.vars`: `WEATHER_API_KEY=...`)
 
 Aplikacja nie zawiera żadnych kluczy API. Klucz WeatherAPI jest sekretem Cloudflare Workera
 (`WEATHER_API_KEY`) i nie trafia do przeglądarki ani do repozytorium.
-
-Wcześniejsze wersje repozytorium zawierały klucz WeatherAPI w kodzie, więc pozostał on w historii gita.
-Ten klucz został unieważniony i wygenerowano nowy.
