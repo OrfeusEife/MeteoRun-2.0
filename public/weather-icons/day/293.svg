@@ -1,42 +1,60 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200" fill="none" role="img" aria-label="Miejscowy lekki deszcz">
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 200 200" fill="none" role="img" aria-label="Miejscowy lekki deszcz">
   <defs>
+    <radialGradient id="mr_sunRadial" cx="32%" cy="28%" r="72%">
+      <stop offset="0%" stop-color="#FFFBEB" stop-opacity="0.95" />
+      <stop offset="28%" stop-color="#FCD34D" />
+      <stop offset="100%" stop-color="#FB923C" />
+    </radialGradient>
     <linearGradient id="mr_sunGrad" x1="20%" y1="10%" x2="85%" y2="90%">
       <stop offset="0%" stop-color="#FCD34D" />
       <stop offset="100%" stop-color="#FB923C" />
     </linearGradient>
+    <radialGradient id="mr_moonRadial" cx="30%" cy="26%" r="76%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="45%" stop-color="#F1F5F9" />
+      <stop offset="100%" stop-color="#A5B4FC" />
+    </radialGradient>
     <linearGradient id="mr_moonGrad" x1="15%" y1="10%" x2="85%" y2="90%">
       <stop offset="0%" stop-color="#F1F5F9" />
       <stop offset="100%" stop-color="#A5B4FC" />
     </linearGradient>
-    <linearGradient id="mr_cloudLight" x1="20%" y1="5%" x2="80%" y2="95%">
+    <linearGradient id="mr_cloudLight" x1="25%" y1="0%" x2="75%" y2="100%">
       <stop offset="0%" stop-color="#FFFFFF" stop-opacity="1" />
+      <stop offset="65%" stop-color="#FFFFFF" stop-opacity="1" />
       <stop offset="100%" stop-color="#CBD5E1" stop-opacity="1" />
     </linearGradient>
-    <linearGradient id="mr_cloudMid" x1="15%" y1="10%" x2="85%" y2="95%">
+    <radialGradient id="mr_cloudDome" cx="42%" cy="22%" r="68%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.65" />
+      <stop offset="60%" stop-color="#FFFFFF" stop-opacity="0.1" />
+      <stop offset="100%" stop-color="#CBD5E1" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="mr_cloudMid" x1="15%" y1="5%" x2="85%" y2="95%">
       <stop offset="0%" stop-color="#CBD5E1" stop-opacity="1" />
       <stop offset="100%" stop-color="#64748B" stop-opacity="1" />
     </linearGradient>
     <linearGradient id="mr_cloudStorm" x1="20%" y1="0%" x2="80%" y2="100%">
-      <stop offset="0%" stop-color="#CBD5E1" stop-opacity="0.92" />
-      <stop offset="55%" stop-color="#64748B" stop-opacity="0.96" />
-      <stop offset="100%" stop-color="#1E293B" stop-opacity="0.98" />
+      <stop offset="0%" stop-color="#CBD5E1" stop-opacity="0.94" />
+      <stop offset="52%" stop-color="#64748B" stop-opacity="0.97" />
+      <stop offset="100%" stop-color="#1E293B" stop-opacity="0.99" />
     </linearGradient>
-    <linearGradient id="mr_rainGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#2563EB" stop-opacity="0.95" />
-      <stop offset="100%" stop-color="#2563EB" stop-opacity="0.55" />
+    <linearGradient id="mr_rainGrad" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#E0F2FE" stop-opacity="0.95" />
+      <stop offset="32%" stop-color="#2563EB" stop-opacity="0.98" />
+      <stop offset="100%" stop-color="#2563EB" stop-opacity="0.65" />
     </linearGradient>
     <linearGradient id="mr_boltGrad" x1="15%" y1="0%" x2="85%" y2="100%">
-      <stop offset="0%" stop-color="#FEF08A" />
+      <stop offset="0%" stop-color="#FEF9C3" />
       <stop offset="45%" stop-color="#F59E0B" />
       <stop offset="100%" stop-color="#EA580C" />
     </linearGradient>
     <linearGradient id="mr_rimGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.8" />
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.88" />
       <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
     </linearGradient>
-    <filter id="mr_shadow" x="-15%" y="-15%" width="130%" height="135%">
-      <feDropShadow dx="0" dy="6" stdDeviation="5" flood-color="#0F172A" flood-opacity="0.16" />
+    <filter id="mr_shadow" x="-18%" y="-18%" width="136%" height="142%">
+      <feDropShadow dx="0" dy="6" stdDeviation="4.5" flood-color="#0F172A" flood-opacity="0.15" />
     </filter>
+    
     </defs>
   <style>
     .mr_spin { animation: mr_kSpin 26.00s linear infinite; }
@@ -59,25 +77,28 @@
     @keyframes mr_kBolt { 0%, 72%, 100% { opacity: 0.94; } 76% { opacity: 1; } 80% { opacity: 0.7; } 84% { opacity: 1; } }
   </style>
   <g transform="translate(136, 59.6)">
-      <circle cx="0" cy="0" r="40" fill="#FCD34D" fill-opacity="0.16" />
+      <circle cx="0" cy="0" r="41" fill="#FCD34D" fill-opacity="0.16" />
       
-      <circle cx="0" cy="0" r="29" fill="url(#mr_sunGrad)"  />
-      <path d="M-15.1 -12.2 A20.9 20.9 0 0 1 12.2 -15.1" stroke="rgba(255,255,255,0.65)" stroke-width="2.6" stroke-linecap="round" />
+      <circle cx="0" cy="0" r="29" fill="url(#mr_sunGrad)"   />
+      <path d="M-15.7 -11.6 A20.9 20.9 0 0 1 11.6 -15.7" stroke="rgba(255,255,255,0.72)" stroke-width="2.8" stroke-linecap="round" />
     </g>
   <g transform="translate(0, -8)">
       
       <g class="mr_float" filter="url(#mr_shadow)">
-        <path d="M54 132 H146 C162 132 174 119.5 174 104 C174 89.5 163 77.6 149 75.8 C143.6 56.8 126.4 43 106 43 C82.5 43 63.2 60.4 60 83 C44.2 85.2 32 98.5 32 114.6 C32 124.2 41.8 132 54 132 Z" fill="url(#mr_cloudLight)" stroke="rgba(255,255,255,0.55)" stroke-width="1.5" />
-        <path d="M64 81 C68 61 85 47 106 47 C124 47 139 58 145 74" stroke="url(#mr_rimGrad)" stroke-width="3" stroke-linecap="round" />
+        <path d="M54 132 H146 C162 132 174 119.5 174 104 C174 89.5 163 77.6 149 75.8 C143.6 56.8 126.4 43 106 43 C82.5 43 63.2 60.4 60 83 C44.2 85.2 32 98.5 32 114.6 C32 124.2 41.8 132 54 132 Z" fill="url(#mr_cloudLight)" stroke="rgba(255,255,255,0.65)" stroke-width="1.5" />
+        
+        <path d="M64 81 C68 61 85 47 106 47 C124 47 139 58 145 74" stroke="url(#mr_rimGrad)" stroke-width="3.2" stroke-linecap="round" />
       </g>
     </g>
   <g transform="translate(82, 146) rotate(14) scale(0.95)">
         <g class="mr_rainA">
           <path d="M0 -8 C4 -2 6 3 6 6.5 A6 6 0 1 1 -6 6.5 C-6 3 -4 -2 0 -8 Z" fill="url(#mr_rainGrad)"  />
+          
         </g>
       </g> <g transform="translate(118, 150) rotate(14) scale(0.95)">
         <g class="mr_rainB">
           <path d="M0 -8 C4 -2 6 3 6 6.5 A6 6 0 1 1 -6 6.5 C-6 3 -4 -2 0 -8 Z" fill="url(#mr_rainGrad)"  />
+          
         </g>
       </g>
 </svg>
