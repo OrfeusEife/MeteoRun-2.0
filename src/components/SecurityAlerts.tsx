@@ -47,9 +47,9 @@ export function SecurityAlerts({ alerts, provinceName, nowTs = Date.now(), class
             {rows.length}
           </span>
         </h3>
-        <span className="text-xs text-[var(--text-muted)]">
-          {provinceName ? `woj. ${provinceName.toLowerCase()} · ` : ''}nie są ostrzeżeniami meteo
-        </span>
+        {provinceName && (
+          <span className="text-xs text-[var(--text-muted)]">woj. {provinceName.toLowerCase()}</span>
+        )}
       </div>
 
       <div className="thin-scroll max-h-[26rem] divide-y divide-[var(--border-subtle)] overflow-y-auto pr-1">
