@@ -1,76 +1,74 @@
-<svg width="233" height="200" viewBox="0 0 233 200" xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200" fill="none" role="img" aria-label="Częściowe zachmurzenie">
   <defs>
-    <!-- TŁO -->
-    <radialGradient id="bgGlow" cx="50%" cy="40%" r="55%">
-      <stop offset="0%" stop-color="#00BFFF" stop-opacity="0.7"/>
-      <stop offset="50%" stop-color="#008B8B" stop-opacity="0.3"/>
-      <stop offset="100%" stop-color="#5F9EA0" stop-opacity="0"/>
-    </radialGradient>
-
-    <!-- SŁOŃCE -->
-    <radialGradient id="sunGlowHard" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#FFE566" stop-opacity="0.9"/>
-      <stop offset="40%" stop-color="#FFB820" stop-opacity="0.5"/>
-      <stop offset="100%" stop-color="#FF8C00" stop-opacity="0"/>
-    </radialGradient>
-
-    <linearGradient id="sunCoreHard" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#FFF176"/>
-      <stop offset="100%" stop-color="#FF9800"/>
+    <linearGradient id="mr_sunGrad" x1="20%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#FCD34D" />
+      <stop offset="100%" stop-color="#FB923C" />
     </linearGradient>
-
-    <!-- CHMURKA (gradient bez zmian) -->
-    <radialGradient id="cloudGrad" cx="30%" cy="25%" r="80%">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="45%" stop-color="#E8F2FA"/>
-      <stop offset="80%" stop-color="#B8D4E8"/>
-      <stop offset="100%" stop-color="#8EB8D4"/>
-    </radialGradient>
-
-    <!-- FILTRY -->
-    <filter id="glowHard" x="-50%" y="-50%" width="200%" height="200%">
-      <feGaussianBlur stdDeviation="6"/>
+    <linearGradient id="mr_moonGrad" x1="15%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#F1F5F9" />
+      <stop offset="100%" stop-color="#A5B4FC" />
+    </linearGradient>
+    <linearGradient id="mr_cloudLight" x1="20%" y1="5%" x2="80%" y2="95%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="1" />
+      <stop offset="100%" stop-color="#CBD5E1" stop-opacity="1" />
+    </linearGradient>
+    <linearGradient id="mr_cloudMid" x1="15%" y1="10%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#CBD5E1" stop-opacity="1" />
+      <stop offset="100%" stop-color="#64748B" stop-opacity="1" />
+    </linearGradient>
+    <linearGradient id="mr_cloudStorm" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#CBD5E1" stop-opacity="0.92" />
+      <stop offset="55%" stop-color="#64748B" stop-opacity="0.96" />
+      <stop offset="100%" stop-color="#1E293B" stop-opacity="0.98" />
+    </linearGradient>
+    <linearGradient id="mr_rainGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#2563EB" stop-opacity="0.95" />
+      <stop offset="100%" stop-color="#2563EB" stop-opacity="0.55" />
+    </linearGradient>
+    <linearGradient id="mr_boltGrad" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#FEF08A" />
+      <stop offset="45%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#EA580C" />
+    </linearGradient>
+    <linearGradient id="mr_rimGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.8" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+    <filter id="mr_shadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="6" stdDeviation="5" flood-color="#0F172A" flood-opacity="0.16" />
     </filter>
-    <filter id="cloudShadow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#3A5C8C" flood-opacity="0.3"/>
-    </filter>
-  </defs>
-
+    </defs>
   <style>
-    .bgLayer { animation: bgPulse 6s ease-in-out infinite; }
-    .sunPulseHard { animation: pulseHard 3.5s ease-in-out infinite; transform-origin: 116px 100px; }
-    .sunGlowHardAnim { animation: glowHardPulse 3.5s ease-in-out infinite; transform-origin: 116px 100px; }
-    .cloudMove { animation: cloudFloat 6s ease-in-out infinite; }
-
-    @keyframes bgPulse { 0%,100% { opacity: 0.85; } 50% { opacity: 1; } }
-    @keyframes pulseHard { 0%,100% { transform: scale(1); } 50% { transform: scale(1.08); } }
-    @keyframes glowHardPulse { 0%,100% { transform: scale(1); opacity: 0.7; } 50% { transform: scale(1.14); opacity: 1; } }
-    @keyframes cloudFloat { 0%,100% { transform: translateX(0) translateY(0); } 50% { transform: translateX(-2px) translateY(-2px); } }
+    .mr_spin { animation: mr_kSpin 26.00s linear infinite; }
+    .mr_float { animation: mr_kFloat 5.00s ease-in-out infinite; }
+    .mr_floatSlow { animation: mr_kFloat 6.50s ease-in-out infinite reverse; }
+    .mr_twinkle { animation: mr_kTwinkle 3.20s ease-in-out infinite; }
+    .mr_rainA { animation: mr_kRain 1.35s ease-in infinite; }
+    .mr_rainB { animation: mr_kRain 1.35s ease-in 0.65s infinite; }
+    .mr_snowA { animation: mr_kSnow 3.20s ease-in-out infinite; }
+    .mr_snowB { animation: mr_kSnow 3.60s ease-in-out 1.40s infinite; }
+    .mr_fogA { animation: mr_kFog 5.20s ease-in-out infinite; }
+    .mr_fogB { animation: mr_kFog 5.20s ease-in-out 2.40s infinite; }
+    .mr_bolt { animation: mr_kBolt 3.40s ease-in-out infinite; }
+    @keyframes mr_kSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    @keyframes mr_kFloat { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-3.5px); } }
+    @keyframes mr_kTwinkle { 0%, 100% { opacity: 0.45; transform: scale(0.88); } 50% { opacity: 1; transform: scale(1.06); } }
+    @keyframes mr_kRain { 0% { opacity: 0; transform: translate(3px, -7px); } 28% { opacity: 1; } 85% { opacity: 1; } 100% { opacity: 0; transform: translate(-4px, 10px); } }
+    @keyframes mr_kSnow { 0%, 100% { transform: translate(-2px, -3px); opacity: 0.85; } 50% { transform: translate(3px, 4px); opacity: 1; } }
+    @keyframes mr_kFog { 0%, 100% { transform: translateX(-4px); } 50% { transform: translateX(4px); } }
+    @keyframes mr_kBolt { 0%, 72%, 100% { opacity: 0.94; } 76% { opacity: 1; } 80% { opacity: 0.7; } 84% { opacity: 1; } }
   </style>
-
-  <!-- TŁO -->
-  <rect width="233" height="200" fill="url(#bgGlow)" class="bgLayer"/>
-
-  <!-- SŁOŃCE -->
-  <circle cx="116" cy="100" r="52" fill="url(#sunGlowHard)" filter="url(#glowHard)" class="sunGlowHardAnim"/>
-  <g class="sunPulseHard">
-    <circle cx="116" cy="100" r="32" fill="url(#sunCoreHard)" filter="url(#glowHard)" opacity="0.9"/>
-    <circle cx="116" cy="100" r="28" fill="url(#sunCoreHard)"/>
-    <circle cx="106" cy="88" r="6" fill="#FFF9C4" opacity="0.9"/>
-    <circle cx="126" cy="104" r="5" fill="#FFF9C4" opacity="0.8"/>
-    <circle cx="108" cy="112" r="4" fill="#FFF9C4" opacity="0.7"/>
-  </g>
-
-  <!-- CHMURKA W ODBICIU LUSTRZANYM W POZIOMIE (flipped), NACHODZĄCA NA SŁOŃCE Z PRAWEJ STRONY -->
-  <g class="cloudMove" filter="url(#cloudShadow)" transform="translate(240, 0) scale(-1, 1)">
-    <path d="M 125,115 
-             C 125,100 140,92 152,96 
-             C 160,82 178,80 188,90 
-             C 196,86 208,92 210,105 
-             C 215,108 216,118 210,125 
-             C 205,130 190,128 180,125 
-             L 135,125 
-             C 125,125 120,120 125,115 Z"
-          fill="url(#cloudGrad)"/>
-  </g>
+  <g transform="translate(136, 70.6)">
+      <circle cx="0" cy="0" r="40" fill="#FCD34D" fill-opacity="0.16" />
+      
+      <circle cx="0" cy="0" r="29" fill="url(#mr_sunGrad)"  />
+      <path d="M-15.1 -12.2 A20.9 20.9 0 0 1 12.2 -15.1" stroke="rgba(255,255,255,0.65)" stroke-width="2.6" stroke-linecap="round" />
+    </g>
+  <g transform="translate(0, 12)">
+      
+      <g class="mr_float" filter="url(#mr_shadow)">
+        <path d="M54 132 H146 C162 132 174 119.5 174 104 C174 89.5 163 77.6 149 75.8 C143.6 56.8 126.4 43 106 43 C82.5 43 63.2 60.4 60 83 C44.2 85.2 32 98.5 32 114.6 C32 124.2 41.8 132 54 132 Z" fill="url(#mr_cloudLight)" stroke="rgba(255,255,255,0.55)" stroke-width="1.5" />
+        <path d="M64 81 C68 61 85 47 106 47 C124 47 139 58 145 74" stroke="url(#mr_rimGrad)" stroke-width="3" stroke-linecap="round" />
+      </g>
+    </g>
 </svg>
