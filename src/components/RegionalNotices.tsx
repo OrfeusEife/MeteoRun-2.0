@@ -1,10 +1,17 @@
 import { Car, Droplets, Info, type LucideIcon } from 'lucide-react';
-import type { RegionalAlert, RegionalAlertCategory } from '../types/meteo';
-import { CATEGORY_LABELS, formatAlertDateTime, isAlertOngoing } from '../utils/rsoService';
+import type { PolishAdminArea, RegionalAlert, RegionalAlertCategory } from '../types/meteo';
+import {
+  CATEGORY_LABELS,
+  formatAlertDateTime,
+  formatAlertTargetSummary,
+  isAlertOngoing,
+} from '../utils/rsoService';
 
 interface RegionalNoticesProps {
   notices: RegionalAlert[];
   provinceName?: string;
+  scopeLabel?: string;
+  adminArea?: PolishAdminArea | null;
   nowTs?: number;
   className?: string;
 }
@@ -25,7 +32,14 @@ function noticeStartMs(n: RegionalAlert): number {
  * (drinking water, hydrology, roads, general safety...). Deliberately separate from the warnings:
  * no counters, no severity badge, no notifications.
  */
-export function RegionalNotices({ notices, provinceName, nowTs = Date.now(), className = '' }: RegionalNoticesProps) {
+export function RegionalNotices({
+  notices,
+  provinceName,
+  scopeLabel,
+  adminArea = null,
+  nowTs = Date.now(),
+  className = '',
+}: RegionalNoticesProps) {
   if (notices.length === 0) return null;
 
   // RSO alarms first, then the most recently started.
@@ -44,8 +58,10 @@ export function RegionalNotices({ notices, provinceName, nowTs = Date.now(), cla
             {sorted.length}
           </span>
         </h3>
-        {provinceName && (
-          <span className="text-xs text-[var(--text-muted)]">woj. {provinceName.toLowerCase()}</span>
+        {(scopeLabel || provinceName) && (
+          <span className="text-xs text-[var(--text-muted)]">
+            {scopeLabel || `woj. ${provinceName!.toLowerCase()}`}
+          </span>
         )}
       </div>
 
@@ -53,6 +69,7 @@ export function RegionalNotices({ notices, provinceName, nowTs = Date.now(), cla
         {sorted.map((n) => {
           const ongoing = isAlertOngoing(n, nowTs);
           const Icon = CATEGORY_ICON[n.category] ?? Info;
+          const targetSummary = formatAlertTargetSummary(n, adminArea);
           return (
             <div key={n.id} className="py-3 first:pt-0 last:pb-0 text-xs">
               <div className="flex items-start justify-between gap-2">
@@ -72,6 +89,9 @@ export function RegionalNotices({ notices, provinceName, nowTs = Date.now(), cla
                   <span className="rounded-md border border-amber-500/40 px-1.5 py-0.5 text-amber-600">Alarm RSO</span>
                 )}
               </div>
+              {targetSummary && (
+                <div className="mt-1 text-xs font-medium text-[var(--text-secondary)]">Obszar: {targetSummary}</div>
+              )}
               {n.shortcut && <p className="mt-1.5 leading-relaxed text-[var(--text-secondary)]">{n.shortcut}</p>}
               <div className="font-mono-num mt-1.5 flex flex-wrap gap-x-3 text-xs text-[var(--text-muted)]">
                 <span>Od: {formatAlertDateTime(n.validFrom)}</span>

@@ -3,8 +3,10 @@ import { AlertTriangle, ShieldAlert, Wind } from 'lucide-react';
 import { VOIVODESHIP_BY_ID } from '../constants/polandMap';
 import { ALERT_SEVERITY_PL } from '../constants/weather';
 import type {
+  PolishAdminArea,
   RegionalAlertSeverity,
   RegionalWarningsState,
+  WarningScopeLevel,
   WarningsWidgetId,
   WeatherAlert,
   WeatherApiResponse,
@@ -19,7 +21,10 @@ import { DEFAULT_WARNINGS_WIDGET_ORDER, moveArrayItem, reorderArrayById } from '
 import {
   SEVERITY_LABELS,
   SEVERITY_RANK,
+  filterAlertsByScope,
   formatAlertDateTime,
+  formatAlertTargetSummary,
+  formatPowiatDisplay,
   isAlertOngoing,
   isNoticeCurrent,
   resolveLocationVoivodeship,
@@ -46,6 +51,9 @@ interface WarningsSectionProps {
   activeWarningsCount?: number;
   upcomingWarningsCount?: number;
   hasSevereWarning?: boolean;
+  adminArea?: PolishAdminArea | null;
+  warningScope?: WarningScopeLevel;
+  onChangeWarningScope?: (scope: WarningScopeLevel) => void;
   verticalSidebar?: boolean;
   mobileMode?: boolean;
   widgetOrder?: WarningsWidgetId[];
@@ -60,6 +68,12 @@ const WARNINGS_WIDGET_LABELS: Record<WarningsWidgetId, string> = {
   model_hints: 'Burze i śliska nawierzchnia (prognoza modelowa)',
 };
 
+const WARNING_SCOPE_OPTIONS: { id: WarningScopeLevel; label: string; title: string }[] = [
+  { id: 'gmina', label: 'Gmina', title: 'Ostrzeżenia dla Twojej gminy, miasta i powiatu' },
+  { id: 'powiat', label: 'Powiat', title: 'Ostrzeżenia dla całego Twojego powiatu' },
+  { id: 'voivodeship', label: 'Województwo', title: 'Wszystkie ostrzeżenia w całym województwie' },
+];
+
 export function WarningsSection({
   weather,
   rsoState,
@@ -68,6 +82,9 @@ export function WarningsSection({
   activeWarningsCount,
   upcomingWarningsCount,
   hasSevereWarning,
+  adminArea = null,
+  warningScope = 'gmina',
+  onChangeWarningScope,
   verticalSidebar = false,
   mobileMode = false,
   widgetOrder = DEFAULT_WARNINGS_WIDGET_ORDER,
@@ -215,8 +232,27 @@ export function WarningsSection({
 
   const filteredRsoAlerts = useMemo(() => {
     if (!isPoland || !currentLocationProvince) return [];
-    return rsoState.alerts.filter((a) => a.provinces.includes(currentLocationProvince));
-  }, [rsoState.alerts, currentLocationProvince, isPoland]);
+    return filterAlertsByScope(rsoState.alerts, {
+      provinceId: currentLocationProvince,
+      adminArea,
+      scope: warningScope,
+      userCoords: location ? { lat: location.lat, lon: location.lon } : undefined,
+      userCityName: location?.name,
+      dedupeByPhenomenon: true,
+    });
+  }, [rsoState.alerts, currentLocationProvince, isPoland, adminArea, warningScope, location]);
+
+  const voivodeshipAlertsCount = useMemo(() => {
+    if (!isPoland || !currentLocationProvince) return 0;
+    return filterAlertsByScope(rsoState.alerts, {
+      provinceId: currentLocationProvince,
+      adminArea,
+      scope: 'voivodeship',
+      userCoords: location ? { lat: location.lat, lon: location.lon } : undefined,
+      userCityName: location?.name,
+      dedupeByPhenomenon: true,
+    }).length;
+  }, [rsoState.alerts, currentLocationProvince, isPoland, adminArea, location]);
 
   const hasRegionalAirAlert = isPoland && filteredRsoAlerts.some((a) => a.category === 'air');
   const smogAlert = getSmogWarning(aqi, pm25, pm10);
@@ -252,10 +288,16 @@ export function WarningsSection({
   // Other RSO communiqués (water, hydrology, roads...): shown in their own card, never counted as warnings.
   const provinceNotices = useMemo(() => {
     if (!isPoland || !currentLocationProvince) return [];
-    return (rsoState.notices || []).filter(
-      (n) => n.provinces.includes(currentLocationProvince) && isNoticeCurrent(n, nowTs)
-    );
-  }, [rsoState.notices, currentLocationProvince, isPoland, nowTs]);
+    const currentOnly = (rsoState.notices || []).filter((n) => isNoticeCurrent(n, nowTs));
+    return filterAlertsByScope(currentOnly, {
+      provinceId: currentLocationProvince,
+      adminArea,
+      scope: warningScope,
+      userCoords: location ? { lat: location.lat, lon: location.lon } : undefined,
+      userCityName: location?.name,
+      dedupeByPhenomenon: false,
+    });
+  }, [rsoState.notices, currentLocationProvince, isPoland, nowTs, adminArea, warningScope, location]);
   // Security communiqués (RCB) get their own prominent card; everything else stays in "other notices".
   const securityAlerts = useMemo(() => provinceNotices.filter((n) => n.category === 'security'), [provinceNotices]);
   const otherNotices = useMemo(() => provinceNotices.filter((n) => n.category !== 'security'), [provinceNotices]);
@@ -347,11 +389,44 @@ export function WarningsSection({
     return highest;
   }, [isPoland, relevantAlerts, nowTs]);
 
+  const scopedSeverity = useMemo<RegionalAlertSeverity | null>(() => {
+    let highest: RegionalAlertSeverity | null = null;
+    for (const a of filteredRsoAlerts) {
+      if (!highest || SEVERITY_RANK[a.severity] > SEVERITY_RANK[highest]) {
+        highest = a.severity;
+      }
+    }
+    return highest;
+  }, [filteredRsoAlerts]);
+
+  const activeScopeBreadcrumb = useMemo(() => {
+    if (!currentLocationProvince) return location ? location.name : 'Lokalizacja';
+    const parts = [`Woj. ${VOIVODESHIP_BY_ID[currentLocationProvince].displayName}`];
+    if (adminArea?.powiatName) parts.push(formatPowiatDisplay(adminArea.powiatName));
+    if (adminArea?.gminaName) parts.push(`gm. ${adminArea.gminaName}`);
+    return parts.join(' · ');
+  }, [currentLocationProvince, adminArea, location]);
+
+  const activeScopeShortLabel = useMemo(() => {
+    if (!currentLocationProvince) return undefined;
+    if (warningScope === 'gmina' && adminArea?.gminaName) {
+      return `gm. ${adminArea.gminaName}`;
+    }
+    if (warningScope === 'powiat' && adminArea?.powiatName) {
+      return formatPowiatDisplay(adminArea.powiatName);
+    }
+    return `woj. ${VOIVODESHIP_BY_ID[currentLocationProvince].displayName.toLowerCase()}`;
+  }, [currentLocationProvince, warningScope, adminArea]);
+
   const rsoMapCard = (
     <PolandRsoMapWidget
       rsoState={rsoState}
       currentLocationProvince={currentLocationProvince}
       currentLocationCoords={location ? { lat: location.lat, lon: location.lon } : undefined}
+      adminArea={adminArea}
+      warningScope={warningScope}
+      scopedAlertsCount={isPoland ? filteredRsoAlerts.length : undefined}
+      scopedSeverity={isPoland ? scopedSeverity : undefined}
       extraAlertSeverity={extraWeatherAlertSeverity}
       onRefresh={onRefreshRso}
     />
@@ -377,13 +452,7 @@ export function WarningsSection({
 
       {/* Active region indicator + source metadata */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2 text-xs">
-        <span className="font-semibold text-[var(--text-primary)]">
-          {currentLocationProvince
-            ? `Woj. ${VOIVODESHIP_BY_ID[currentLocationProvince].displayName}`
-            : location
-            ? `${location.name}`
-            : 'Lokalizacja'}
-        </span>
+        <span className="font-semibold text-[var(--text-primary)]">{activeScopeBreadcrumb}</span>
 
         <span className="text-[var(--text-muted)]">
           {[rsoState.rsoLoaded ? 'RSO' : null, rsoState.imgwLoaded ? 'IMGW' : null, 'WeatherAPI']
@@ -398,11 +467,46 @@ export function WarningsSection({
         </div>
       ) : totalDisplayedAlerts === 0 ? (
         <div className="text-xs leading-relaxed text-[var(--text-secondary)]">
-          {rsoState.error
-            ? rsoState.error
-            : currentLocationProvince
-            ? `Brak aktywnych ostrzeżeń RSO, IMGW i meteo dla woj. ${VOIVODESHIP_BY_ID[currentLocationProvince].displayName.toLowerCase()}.`
-            : 'Brak aktywnych ostrzeżeń dla wybranej lokalizacji.'}
+          {rsoState.error ? (
+            rsoState.error
+          ) : currentLocationProvince ? (
+            warningScope === 'gmina' ? (
+              `Brak aktywnych ostrzeżeń RSO i IMGW dla ${
+                adminArea?.gminaName ? `gminy ${adminArea.gminaName}` : 'Twojej gminy'
+              }.`
+            ) : warningScope === 'powiat' ? (
+              `Brak aktywnych ostrzeżeń RSO i IMGW dla ${
+                adminArea?.powiatName ? formatPowiatDisplay(adminArea.powiatName) : 'Twojego powiatu'
+              }.`
+            ) : (
+              `Brak aktywnych ostrzeżeń RSO, IMGW i meteo dla woj. ${VOIVODESHIP_BY_ID[currentLocationProvince].displayName.toLowerCase()}.`
+            )
+          ) : (
+            'Brak aktywnych ostrzeżeń dla wybranej lokalizacji.'
+          )}
+          {isPoland && currentLocationProvince && warningScope !== 'voivodeship' && voivodeshipAlertsCount > 0 && (
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
+              <span>
+                W innych częściach woj. {VOIVODESHIP_BY_ID[currentLocationProvince].displayName.toLowerCase()} obowiązuje{' '}
+                <strong className="font-mono-num text-[var(--text-primary)]">{voivodeshipAlertsCount}</strong>{' '}
+                {voivodeshipAlertsCount === 1
+                  ? 'ostrzeżenie'
+                  : voivodeshipAlertsCount < 5
+                  ? 'ostrzeżenia'
+                  : 'ostrzeżeń'}
+                .
+              </span>
+              {onChangeWarningScope && (
+                <button
+                  type="button"
+                  onClick={() => onChangeWarningScope('voivodeship')}
+                  className="cursor-pointer rounded-md border border-[var(--border-subtle)] bg-[var(--surface-muted)] px-2 py-0.5 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                >
+                  Pokaż całe województwo
+                </button>
+              )}
+            </div>
+          )}
           {rawAlertList.length > 0 && relevantAlerts.length === 0 && (
             <div className="mt-1 text-xs text-[var(--text-muted)]">
               (Alerty WeatherAPI z innych regionów zostały odfiltrowane)
@@ -419,6 +523,7 @@ export function WarningsSection({
                 .join(', ');
               const extraProvs = alert.provinces.length > 4 ? ` +${alert.provinces.length - 4}` : '';
               const ongoing = isAlertOngoing(alert);
+              const targetSummary = formatAlertTargetSummary(alert, adminArea);
 
               return (
                 <div key={alert.id} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0 text-xs">
@@ -450,8 +555,9 @@ export function WarningsSection({
                     </div>
 
                     <div className="mt-1 text-xs font-medium text-[var(--text-secondary)]">
-                      Region: {provNames}
+                      Obszar: {provNames}
                       {extraProvs}
+                      {targetSummary ? ` · ${targetSummary}` : ''}
                     </div>
 
                     {alert.shortcut && (
@@ -677,16 +783,47 @@ export function WarningsSection({
             </span>
           )}
         </div>
-        {!mobileMode && !verticalSidebar && (
-          <span className="text-xs text-[var(--text-muted)]">
-            Komunikaty RSO i IMGW-PIB (poza Polską: WeatherAPI) oraz ocena modelowa powietrza, burz i nawierzchni
-          </span>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {isPoland && onChangeWarningScope && (
+            <div
+              role="group"
+              aria-label="Dokładność obszaru ostrzeżeń"
+              className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-muted)] p-0.5"
+            >
+              {WARNING_SCOPE_OPTIONS.map((opt) => {
+                const active = warningScope === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    title={opt.title}
+                    onClick={() => onChangeWarningScope(opt.id)}
+                    aria-pressed={active}
+                    className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                      active
+                        ? 'bg-[var(--accent)] text-[var(--accent-contrast)] shadow-xs'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {!mobileMode && !verticalSidebar && !onChangeWarningScope && (
+            <span className="text-xs text-[var(--text-muted)]">
+              Komunikaty RSO i IMGW-PIB (poza Polską: WeatherAPI) oraz ocena modelowa powietrza, burz i nawierzchni
+            </span>
+          )}
+        </div>
       </div>
 
       <SecurityAlerts
         alerts={securityAlerts}
         provinceName={currentLocationProvince ? VOIVODESHIP_BY_ID[currentLocationProvince]?.displayName : undefined}
+        scopeLabel={activeScopeShortLabel}
+        adminArea={adminArea}
         nowTs={nowTs}
       />
 
@@ -712,6 +849,8 @@ export function WarningsSection({
           <RegionalNotices
             notices={otherNotices}
             provinceName={currentLocationProvince ? VOIVODESHIP_BY_ID[currentLocationProvince]?.displayName : undefined}
+            scopeLabel={activeScopeShortLabel}
+            adminArea={adminArea}
             nowTs={nowTs}
           />
         </div>
@@ -755,6 +894,8 @@ export function WarningsSection({
           <RegionalNotices
             notices={otherNotices}
             provinceName={currentLocationProvince ? VOIVODESHIP_BY_ID[currentLocationProvince]?.displayName : undefined}
+            scopeLabel={activeScopeShortLabel}
+            adminArea={adminArea}
             nowTs={nowTs}
             className={mobileMode ? 'sm:col-span-2' : 'md:col-span-2 lg:col-span-1'}
           />

@@ -6,13 +6,28 @@ import {
   VOIVODESHIP_BY_ID,
   latLonToPolandMapPoint,
 } from '../constants/polandMap';
-import type { RegionalAlertSeverity, RegionalWarningsState, VoivodeshipId } from '../types/meteo';
-import { SEVERITY_LABELS, SEVERITY_RANK, summarizeAlertsByProvince } from '../utils/rsoService';
+import type {
+  PolishAdminArea,
+  RegionalAlertSeverity,
+  RegionalWarningsState,
+  VoivodeshipId,
+  WarningScopeLevel,
+} from '../types/meteo';
+import {
+  SEVERITY_LABELS,
+  SEVERITY_RANK,
+  formatPowiatDisplay,
+  summarizeAlertsByProvince,
+} from '../utils/rsoService';
 
 interface PolandRsoMapWidgetProps {
   rsoState: RegionalWarningsState;
   currentLocationProvince: VoivodeshipId | null;
   currentLocationCoords?: { lat?: number; lon?: number };
+  adminArea?: PolishAdminArea | null;
+  warningScope?: WarningScopeLevel;
+  scopedAlertsCount?: number;
+  scopedSeverity?: RegionalAlertSeverity | null;
   extraAlertSeverity?: RegionalAlertSeverity | null;
   onRefresh: () => void;
 }
@@ -77,6 +92,10 @@ export function PolandRsoMapWidget({
   rsoState,
   currentLocationProvince,
   currentLocationCoords,
+  adminArea = null,
+  warningScope = 'gmina',
+  scopedAlertsCount,
+  scopedSeverity = null,
   extraAlertSeverity = null,
   onRefresh,
 }: PolandRsoMapWidgetProps) {
@@ -95,10 +114,34 @@ export function PolandRsoMapWidget({
 
   const currentMeta = currentLocationProvince ? VOIVODESHIP_BY_ID[currentLocationProvince] : null;
   const currentSummary = currentLocationProvince ? summaryByProvince[currentLocationProvince] : null;
+  const usesScopedStats = scopedAlertsCount !== undefined && currentLocationProvince !== null;
+  const effectiveCount = usesScopedStats ? scopedAlertsCount : currentSummary?.count || 0;
   const effectiveCurrentSeverity = useMemo(() => {
+    if (usesScopedStats) {
+      return pickHigherSeverity(scopedAlertsCount > 0 ? scopedSeverity : null, extraAlertSeverity);
+    }
     const rsoMax = currentSummary && currentSummary.count > 0 ? currentSummary.maxSeverity : null;
     return pickHigherSeverity(rsoMax, extraAlertSeverity);
-  }, [currentSummary, extraAlertSeverity]);
+  }, [usesScopedStats, scopedAlertsCount, scopedSeverity, currentSummary, extraAlertSeverity]);
+
+  const regionDisplay = useMemo(() => {
+    if (!currentMeta) return null;
+    if (warningScope === 'gmina' && adminArea?.gminaName) {
+      return `gm. ${adminArea.gminaName}`;
+    }
+    if (warningScope === 'powiat' && adminArea?.powiatName) {
+      return formatPowiatDisplay(adminArea.powiatName);
+    }
+    return currentMeta.displayName;
+  }, [currentMeta, warningScope, adminArea]);
+
+  const regionTooltip = useMemo(() => {
+    if (!currentMeta) return undefined;
+    const parts = [`woj. ${currentMeta.displayName.toLowerCase()}`];
+    if (adminArea?.powiatName) parts.push(formatPowiatDisplay(adminArea.powiatName));
+    if (adminArea?.gminaName) parts.push(`gm. ${adminArea.gminaName}`);
+    return parts.join(' · ');
+  }, [currentMeta, adminArea]);
 
   const orderedProvinces = useMemo(() => {
     if (!currentLocationProvince) return POLAND_VOIVODESHIPS;
@@ -139,16 +182,16 @@ export function PolandRsoMapWidget({
       <div className="mb-2 flex min-h-[22px] items-center justify-between gap-2 text-xs">
         {currentMeta && currentSummary ? (
           <>
-            <span className="truncate font-semibold text-[var(--text-primary)]">
-              Region: <span className="text-[var(--accent)]">{currentMeta.displayName}</span>
+            <span className="truncate font-semibold text-[var(--text-primary)]" title={regionTooltip}>
+              Obszar: <span className="text-[var(--accent)]">{regionDisplay || currentMeta.displayName}</span>
             </span>
             <span
               className={`font-mono-num shrink-0 rounded-md border px-1.5 py-0.5 text-xs font-bold ${getSeverityBadgeClasses(
                 effectiveCurrentSeverity
               )}`}
             >
-              {currentSummary.count > 0 || effectiveCurrentSeverity
-                ? `${Math.max(currentSummary.count, effectiveCurrentSeverity ? 1 : 0)} akt. · ${
+              {effectiveCount > 0 || effectiveCurrentSeverity
+                ? `${Math.max(effectiveCount, effectiveCurrentSeverity ? 1 : 0)} akt. · ${
                     effectiveCurrentSeverity ? SEVERITY_LABELS[effectiveCurrentSeverity] : ''
                   }`
                 : 'Brak alertów'}
@@ -174,7 +217,6 @@ export function PolandRsoMapWidget({
           }
         >
           {orderedProvinces.map((v) => {
-            const sum = summaryByProvince[v.id];
             const isCurrent = currentLocationProvince === v.id;
             const sev = isCurrent ? effectiveCurrentSeverity : null;
             const fill = getProvinceFill(sev, isCurrent);
@@ -192,8 +234,8 @@ export function PolandRsoMapWidget({
                 {isCurrent && (
                   <title>
                     {effectiveCurrentSeverity
-                      ? `${v.displayName}: ${Math.max(sum.count, 1)} akt. (${SEVERITY_LABELS[effectiveCurrentSeverity]})`
-                      : `${v.displayName}: brak alertów`}
+                      ? `${regionDisplay || v.displayName}: ${Math.max(effectiveCount, 1)} akt. (${SEVERITY_LABELS[effectiveCurrentSeverity]})`
+                      : `${regionDisplay || v.displayName}: brak alertów`}
                   </title>
                 )}
               </path>
@@ -242,7 +284,11 @@ export function PolandRsoMapWidget({
               className="h-2 w-2 rounded-full border border-white"
               style={{ backgroundColor: currentPinFill }}
             />
-            Twoje woj.
+            {warningScope === 'gmina' && adminArea?.gminaName
+              ? 'Twoja gmina'
+              : warningScope === 'powiat' && adminArea?.powiatName
+              ? 'Twój powiat'
+              : 'Twoje woj.'}
           </span>
         )}
       </div>

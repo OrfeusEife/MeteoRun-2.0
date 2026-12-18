@@ -1,11 +1,13 @@
-import { POLAND_VOIVODESHIPS, findVoivodeshipByLatLon } from '../constants/polandMap';
+import { POLAND_VOIVODESHIPS, VOIVODESHIP_BY_ID, findVoivodeshipByLatLon } from '../constants/polandMap';
 import { REGION_ALIASES, WEATHER_PROXY_BASE } from '../constants/weather';
 import type {
+  PolishAdminArea,
   RegionalAlert,
   RegionalAlertCategory,
   RegionalAlertSeverity,
   RegionalWarningsState,
   VoivodeshipId,
+  WarningScopeLevel,
 } from '../types/meteo';
 
 const RSO_FEED_URL = 'https://komunikaty.tvp.pl/komunikatyxml/wszystkie/wszystkie/0?_format=json';
@@ -117,6 +119,117 @@ export function toVoivodeshipId(raw: string | undefined | null): VoivodeshipId |
   return null;
 }
 
+const ADMIN_CACHE_KEY = 'meteoAdminAreaCache_v1';
+const ADMIN_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const adminAreaMemoryCache = new Map<string, PolishAdminArea>();
+
+function cleanCommuneDisplay(raw: string): string {
+  return String(raw || '')
+    .replace(/\s*\((?:miasto|obszar wiejski|gmina(?:\s+miejska|\s+wiejska|\s+miejsko-wiejska)?)\)\s*$/i, '')
+    .trim();
+}
+
+export function formatPowiatDisplay(raw: string): string {
+  const clean = String(raw || '').trim();
+  if (!clean) return '';
+  if (/^powiat\s+/i.test(clean)) return clean;
+  return `powiat ${clean}`;
+}
+
+export async function resolvePolishAdminArea(location?: {
+  name?: string;
+  region?: string;
+  country?: string;
+  lat?: number;
+  lon?: number;
+}): Promise<PolishAdminArea | null> {
+  if (!location) return null;
+  const voivodeshipId = resolveLocationVoivodeship(location);
+  if (!voivodeshipId) return null;
+
+  const voivodeshipName = VOIVODESHIP_BY_ID[voivodeshipId]?.displayName || voivodeshipId;
+  const fallbackArea: PolishAdminArea = {
+    voivodeshipId,
+    voivodeshipName,
+    powiatName: '',
+    gminaName: String(location.name || '').trim(),
+    teryt4: '',
+    teryt6: '',
+    source: 'fallback',
+  };
+
+  if (typeof location.lat !== 'number' || typeof location.lon !== 'number') {
+    return fallbackArea;
+  }
+
+  const cacheKey = `${location.lat.toFixed(3)},${location.lon.toFixed(3)}`;
+  const memHit = adminAreaMemoryCache.get(cacheKey);
+  if (memHit) return memHit;
+
+  try {
+    const rawCache = localStorage.getItem(ADMIN_CACHE_KEY);
+    if (rawCache) {
+      const parsed = JSON.parse(rawCache) as Record<string, { ts: number; data: PolishAdminArea }>;
+      const entry = parsed?.[cacheKey];
+      if (entry && Date.now() - entry.ts < ADMIN_CACHE_TTL_MS && entry.data?.voivodeshipId) {
+        adminAreaMemoryCache.set(cacheKey, entry.data);
+        return entry.data;
+      }
+    }
+  } catch {
+    // ignore cache read errors
+  }
+
+  try {
+    const xy = `${location.lon.toFixed(5)},${location.lat.toFixed(5)},4326`;
+    const uldkUrl = `https://uldk.gugik.gov.pl/?request=GetCommuneByXY&xy=${encodeURIComponent(xy)}&result=voivodeship,county,commune,teryt`;
+    const res = await fetchWithTimeout(uldkUrl, 3600);
+    if (!res.ok) return fallbackArea;
+    const text = (await res.text()).trim();
+    const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (lines.length < 2 || lines[0] !== '0') return fallbackArea;
+
+    const [rawVoiv = '', rawCounty = '', rawCommune = '', rawTeryt = ''] = lines[1].split('|');
+    const resolvedVoivId = toVoivodeshipId(rawVoiv) || voivodeshipId;
+    const digits = rawTeryt.replace(/\D/g, '');
+    const teryt4 = digits.slice(0, 4);
+    const teryt6 = digits.slice(0, 6);
+    const gminaName = cleanCommuneDisplay(rawCommune) || fallbackArea.gminaName;
+    const powiatName = rawCounty.trim();
+
+    const area: PolishAdminArea = {
+      voivodeshipId: resolvedVoivId,
+      voivodeshipName: VOIVODESHIP_BY_ID[resolvedVoivId]?.displayName || voivodeshipName,
+      powiatName,
+      gminaName,
+      teryt4,
+      teryt6,
+      source: 'uldk',
+    };
+
+    adminAreaMemoryCache.set(cacheKey, area);
+    try {
+      const rawCache = localStorage.getItem(ADMIN_CACHE_KEY);
+      const parsed = rawCache
+        ? (JSON.parse(rawCache) as Record<string, { ts: number; data: PolishAdminArea }>)
+        : {};
+      const keys = Object.keys(parsed);
+      if (keys.length >= 30) {
+        const oldest = keys.sort((a, b) => (parsed[a]?.ts || 0) - (parsed[b]?.ts || 0))[0];
+        if (oldest) delete parsed[oldest];
+      }
+      parsed[cacheKey] = { ts: Date.now(), data: area };
+      localStorage.setItem(ADMIN_CACHE_KEY, JSON.stringify(parsed));
+    } catch {
+      // ignore quota errors
+    }
+
+    return area;
+  } catch {
+    return fallbackArea;
+  }
+}
+
 export function resolveLocationVoivodeship(location?: {
   name?: string;
   region?: string;
@@ -194,6 +307,7 @@ function normalizePhenomenonKey(title: string): string {
 interface RawRsoProvince {
   id?: string;
   name?: string;
+  city?: string;
   slug_name?: string;
 }
 
@@ -205,9 +319,153 @@ interface RawRsoNewsItem {
   rso_alarm?: string | number;
   valid_from?: string;
   valid_to?: string;
+  latitude?: number | string | null;
+  longitude?: number | string | null;
   river_name?: string;
   location_name?: string;
   provinces?: Record<string, RawRsoProvince> | RawRsoProvince[];
+}
+
+function stripAdminPrefix(s: string): string {
+  return normalizePl(s)
+    .replace(/\b(?:powiatu|powiatow|powiaty|powiat|pow\.)\b/g, ' ')
+    .replace(/\b(?:gminy|gmina|gm\.|m\.st\.|miasta|miasto|m\.)\b/g, ' ')
+    .replace(/\b(?:obszar\s+wiejski|miejsko-wiejska|wiejska|miejska)\b/g, ' ')
+    .replace(/[^a-z0-9\-\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeGeoWord(w: string): string {
+  let out = w.trim();
+  if (out.length >= 6) {
+    out = out
+      .replace(/(?:skiego|skiemu|skiej|skich|skimi|skim)$/, 'ski')
+      .replace(/(?:ckiego|ckiemu|ckiej|ckich|ckimi|ckim)$/, 'cki')
+      .replace(/(?:dzkiego|dzkiemu|dzkiej|dzkich|dzkimi|dzkim)$/, 'dzki');
+  }
+  if (out.length >= 5) {
+    out = out.replace(/(?:ska|cka|dzka)$/, (m) => `${m.slice(0, -1)}i`);
+  }
+  if (out.length >= 5) {
+    out = out.replace(/(?:ach|ami|owi|iem|ow|ie|iu|ej|em|ym|om|[aeiyou])$/, '');
+    out = out.replace(/c$/, 'k').replace(/dz$/, 'd');
+  } else if (out.length === 4) {
+    out = out.replace(/[aeiyou]$/, '');
+  }
+  return out;
+}
+
+export function matchesPolishGeoName(a: string, b: string): boolean {
+  const cleanA = stripAdminPrefix(a);
+  const cleanB = stripAdminPrefix(b);
+  if (!cleanA || !cleanB) return false;
+  if (cleanA === cleanB) return true;
+
+  const wordsA = cleanA.split(/[\s-]+/).filter((w) => w.length >= 2);
+  const wordsB = cleanB.split(/[\s-]+/).filter((w) => w.length >= 2);
+  if (wordsA.length === 0 || wordsB.length === 0) return false;
+
+  const stemsA = wordsA.map(normalizeGeoWord);
+  const stemsB = wordsB.map(normalizeGeoWord);
+
+  if (stemsA.length === stemsB.length) {
+    return stemsA.every((sa, i) => {
+      const sb = stemsB[i];
+      if (sa === sb) return true;
+      const minLen = Math.min(sa.length, sb.length);
+      if (minLen >= 5 && (sa.startsWith(sb) || sb.startsWith(sa))) return true;
+      return false;
+    });
+  }
+
+  // Handle e.g. "Bielsko" vs "Bielsko-Biała" or "Lidzbark" vs "Lidzbark Warmiński"
+  if (stemsA.length === 1 && stemsA[0].length >= 5 && stemsB.includes(stemsA[0])) return true;
+  if (stemsB.length === 1 && stemsB[0].length >= 5 && stemsA.includes(stemsB[0])) return true;
+  return false;
+}
+
+function splitPolishList(raw: string): string[] {
+  return raw
+    .split(/,|;|\boraz\b|\bi\b/i)
+    .map((s) => s.replace(/^[:\s\-]+|[:\s\-]+$/g, '').trim())
+    .filter((s) => s.length >= 3 && !/^(?:wszystk|cal[ey]g?o|wojewodzt|obszar|teren|dla|na|w|z|od|do|o)$/i.test(normalizePl(s)));
+}
+
+function extractRsoGeoTargets(item: RawRsoNewsItem, rawProvs: RawRsoProvince[]): {
+  targetCounties: string[];
+  targetMunicipalities: string[];
+  latitude?: number;
+  longitude?: number;
+} {
+  const counties = new Set<string>();
+  const munis = new Set<string>();
+
+  for (const p of rawProvs) {
+    const city = String(p.city || '').trim();
+    if (city) munis.add(city);
+  }
+  const locName = String(item.location_name || '').trim();
+  if (locName) munis.add(locName);
+
+  const combined = `${item.title || ''}\n${item.shortcut || ''}\n${item.content || ''}`;
+  const combinedNorm = normalizePl(combined);
+  const mentionsWholeProvince = /cal(?:ego|ym|e)\s+wojewodztw|wszystkich\s+powiat/.test(combinedNorm);
+
+  if (!mentionsWholeProvince) {
+    const countyRegex =
+      /(?:na\s+terenie:?\s+)?\bpowiat(?:y|ów|u|owi|em|ach)?\s*:?\s*([^.;\n()]+)/gi;
+    let m: RegExpExecArray | null;
+    while ((m = countyRegex.exec(combined)) !== null) {
+      let segment = m[1];
+      segment = segment.split(/\b(?:o\s+siln|w\s+spraw|dotycz|od\s+dnia|do\s+dnia|prognoz|ludnoś|w\s+godz|obowiąz|ostrzeg|komunikat)\b/i)[0];
+      for (const entry of splitPolishList(segment)) {
+        const cleaned = entry.replace(/^(?:powiat(?:y|ów|u)?|pow\.)\s+/i, '').trim();
+        if (cleaned.length >= 3 && cleaned.length <= 45) {
+          counties.add(cleaned);
+        }
+      }
+    }
+
+    const powDotRegex = /\bpow\.\s*([A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż\-]{3,32})/gi;
+    while ((m = powDotRegex.exec(combined)) !== null) {
+      counties.add(m[1].trim());
+    }
+  }
+
+  // Municipality / city / village extraction
+  const muniPatterns = [
+    /\bgmin(?:a|y|ie|ę|ą)?\s+([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźżA-ZĄĆĘŁŃÓŚŹŻ\-]{2,32}(?:\s+[A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż\-]{2,24})?)/g,
+    /\bgm\.\s*([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźżA-ZĄĆĘŁŃÓŚŹŻ\-]{2,32})/g,
+    /\bm\.\s*([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźżA-ZĄĆĘŁŃÓŚŹŻ\-]{2,32}(?:\s+[A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż\-]{2,24})?)/g,
+    /\bw\s+miejscowości\s+([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż\-]{2,32}(?:\s+[A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż\-]{2,24})?)/gi,
+    /TEST\s+SYREN\s*[-–—]\s*([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźżA-ZĄĆĘŁŃÓŚŹŻ\-]{2,32}(?:\s+[A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż\-]{2,24})?)/gi,
+  ];
+  for (const rx of muniPatterns) {
+    let m: RegExpExecArray | null;
+    while ((m = rx.exec(combined)) !== null) {
+      const val = m[1].trim();
+      if (val && !/^(?:dnia|godz|roku|ul\.|nr)$/i.test(val)) {
+        munis.add(val);
+      }
+    }
+  }
+
+  const latNum = item.latitude !== null && item.latitude !== undefined ? Number(item.latitude) : NaN;
+  const lonNum = item.longitude !== null && item.longitude !== undefined ? Number(item.longitude) : NaN;
+  const validCoords =
+    Number.isFinite(latNum) &&
+    Number.isFinite(lonNum) &&
+    latNum >= 48.8 &&
+    latNum <= 55.0 &&
+    lonNum >= 14.0 &&
+    lonNum <= 24.3;
+
+  return {
+    targetCounties: Array.from(counties),
+    targetMunicipalities: Array.from(munis),
+    ...(validCoords ? { latitude: latNum, longitude: lonNum } : {}),
+  };
 }
 
 interface RawImgwMeteoItem {
@@ -319,6 +577,7 @@ function parseRsoPayload(newses: RawRsoNewsItem[]): RegionalAlert[] {
     if (provSet.size === 0) continue;
 
     const { category, severity, degree } = classifyRsoItem(item);
+    const { targetCounties, targetMunicipalities, latitude, longitude } = extractRsoGeoTargets(item, rawProvs);
     // Everything is parsed: meteo/air items become warnings, the rest become separate notices (see fetchRegionalWarnings).
 
     out.push({
@@ -332,6 +591,9 @@ function parseRsoPayload(newses: RawRsoNewsItem[]): RegionalAlert[] {
       degree,
       isRsoAlarm: String(item.rso_alarm) === '1',
       provinces: Array.from(provSet),
+      ...(targetCounties.length > 0 ? { targetCounties } : {}),
+      ...(targetMunicipalities.length > 0 ? { targetMunicipalities } : {}),
+      ...(latitude !== undefined && longitude !== undefined ? { latitude, longitude } : {}),
       validFrom: item.valid_from || '',
       validTo: item.valid_to || '',
       riverName: item.river_name || undefined,
@@ -416,6 +678,9 @@ async function fetchImgwMeteoFeed(): Promise<{ meteo: RegionalAlert[]; ok: boole
           if (provSet.size === 0) continue;
           const deg = Number(item.stopien) || 1;
           const severity: RegionalAlertSeverity = deg >= 3 ? 'high' : deg === 2 ? 'medium' : 'low';
+          const terytCodes = Array.from(
+            new Set((item.teryt || []).map((t) => String(t).trim()).filter(Boolean))
+          );
           meteo.push({
             id: `imgw-m-${item.id}`,
             source: 'IMGW-Meteo',
@@ -430,6 +695,7 @@ async function fetchImgwMeteoFeed(): Promise<{ meteo: RegionalAlert[]; ok: boole
             severity,
             degree: deg,
             provinces: Array.from(provSet),
+            ...(terytCodes.length > 0 ? { terytCodes } : {}),
             validFrom: item.obowiazuje_od || '',
             validTo: item.obowiazuje_do || '',
             probability: item.prawdopodobienstwo ? String(item.prawdopodobienstwo) : undefined,
@@ -489,6 +755,21 @@ function mergeAlerts(rsoAlerts: RegionalAlert[], imgwAlerts: RegionalAlert[]): R
   return merged;
 }
 
+function getAlertAreaSignature(alert: RegionalAlert, provinceId: VoivodeshipId): string {
+  if (alert.terytCodes && alert.terytCodes.length > 0) {
+    const provPrefix = VOIVODESHIP_BY_ID[provinceId]?.terytPrefix || '';
+    const relevant = alert.terytCodes.filter((t) => !provPrefix || t.startsWith(provPrefix)).sort();
+    if (relevant.length > 0) return `teryt:${relevant.join(',')}`;
+  }
+  if (alert.targetCounties && alert.targetCounties.length > 0) {
+    return `cnt:${alert.targetCounties.map((c) => normalizePl(c)).sort().join(',')}`;
+  }
+  if (alert.targetMunicipalities && alert.targetMunicipalities.length > 0) {
+    return `mun:${alert.targetMunicipalities.map((m) => normalizePl(m)).sort().join(',')}`;
+  }
+  return 'prov';
+}
+
 export function resolveRegionalAlerts(alerts: RegionalAlert[], nowMs = Date.now()): RegionalAlert[] {
   const activeOrUpcoming = alerts.filter((alert) => {
     if (!alert.validTo || String(alert.validTo).startsWith('9999-')) return true;
@@ -496,11 +777,10 @@ export function resolveRegionalAlerts(alerts: RegionalAlert[], nowMs = Date.now(
     return ts === null || ts >= nowMs;
   });
 
-  // Deduplicate advance/overlapping alerts per (province, phenomenon):
-  // Keep ongoing alert first (or nearest upcoming if none ongoing yet), suppressing follow-up waves until current ends.
-  const winnerByProvinceAndPhenomenon = new Map<string, RegionalAlert>();
+  // Deduplicate advance/overlapping alerts per (province, sub-area, phenomenon) so non-overlapping counties stay intact.
+  const winnerByAreaAndPhenomenon = new Map<string, RegionalAlert>();
 
-  const pickBetterForProvince = (curr: RegionalAlert, cand: RegionalAlert): RegionalAlert => {
+  const pickBetterForArea = (curr: RegionalAlert, cand: RegionalAlert): RegionalAlert => {
     const currOngoing = isAlertOngoing(curr, nowMs);
     const candOngoing = isAlertOngoing(cand, nowMs);
     if (currOngoing !== candOngoing) {
@@ -527,12 +807,12 @@ export function resolveRegionalAlerts(alerts: RegionalAlert[], nowMs = Date.now(
   for (const alert of activeOrUpcoming) {
     const phenom = normalizePhenomenonKey(alert.title);
     for (const p of alert.provinces) {
-      const key = `${p}::${phenom}`;
-      const existing = winnerByProvinceAndPhenomenon.get(key);
+      const key = `${p}::${getAlertAreaSignature(alert, p)}::${phenom}`;
+      const existing = winnerByAreaAndPhenomenon.get(key);
       if (!existing) {
-        winnerByProvinceAndPhenomenon.set(key, alert);
+        winnerByAreaAndPhenomenon.set(key, alert);
       } else {
-        winnerByProvinceAndPhenomenon.set(key, pickBetterForProvince(existing, alert));
+        winnerByAreaAndPhenomenon.set(key, pickBetterForArea(existing, alert));
       }
     }
   }
@@ -541,7 +821,7 @@ export function resolveRegionalAlerts(alerts: RegionalAlert[], nowMs = Date.now(
   for (const alert of activeOrUpcoming) {
     const phenom = normalizePhenomenonKey(alert.title);
     const winningProvinces = alert.provinces.filter(
-      (p) => winnerByProvinceAndPhenomenon.get(`${p}::${phenom}`)?.id === alert.id
+      (p) => winnerByAreaAndPhenomenon.get(`${p}::${getAlertAreaSignature(alert, p)}::${phenom}`)?.id === alert.id
     );
     if (winningProvinces.length > 0) {
       deduped.push({ ...alert, provinces: winningProvinces });
@@ -558,6 +838,173 @@ export function resolveRegionalAlerts(alerts: RegionalAlert[], nowMs = Date.now(
     const tB = parsePlDateTime(b.validFrom) ?? Number.MAX_SAFE_INTEGER;
     return tA - tB;
   });
+}
+
+function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+export function alertMatchesScope(
+  alert: RegionalAlert,
+  opts: {
+    provinceId: VoivodeshipId | null;
+    adminArea: PolishAdminArea | null;
+    scope: WarningScopeLevel;
+    userCoords?: { lat?: number; lon?: number };
+    userCityName?: string;
+  }
+): boolean {
+  const { provinceId, adminArea, scope, userCoords, userCityName } = opts;
+  if (!provinceId || !alert.provinces.includes(provinceId)) return false;
+  if (scope === 'voivodeship') return true;
+
+  const cityName = (adminArea?.gminaName || userCityName || '').trim();
+  const powiatName = (adminArea?.powiatName || '').trim();
+
+  // 1. Exact TERYT matching (IMGW-Meteo)
+  if (alert.terytCodes && alert.terytCodes.length > 0) {
+    if (adminArea?.teryt4) {
+      return alert.terytCodes.some((code) => {
+        if (scope === 'gmina' && code.length >= 6 && adminArea.teryt6) {
+          return code.slice(0, 6) === adminArea.teryt6;
+        }
+        return code.slice(0, 4) === adminArea.teryt4;
+      });
+    }
+    if (alert.targetCounties && alert.targetCounties.length > 0 && powiatName) {
+      return alert.targetCounties.some(
+        (c) => matchesPolishGeoName(c, powiatName) || (cityName ? matchesPolishGeoName(c, cityName) : false)
+      );
+    }
+    return true;
+  }
+
+  const distKm =
+    typeof alert.latitude === 'number' &&
+    typeof alert.longitude === 'number' &&
+    typeof userCoords?.lat === 'number' &&
+    typeof userCoords?.lon === 'number'
+      ? haversineKm(userCoords.lat, userCoords.lon, alert.latitude, alert.longitude)
+      : null;
+
+  const countyMatched = Boolean(
+    alert.targetCounties &&
+      alert.targetCounties.length > 0 &&
+      (powiatName || cityName) &&
+      alert.targetCounties.some(
+        (c) =>
+          (powiatName && matchesPolishGeoName(c, powiatName)) ||
+          (cityName && matchesPolishGeoName(c, cityName))
+      )
+  );
+
+  const muniMatched = Boolean(
+    alert.targetMunicipalities &&
+      alert.targetMunicipalities.length > 0 &&
+      (cityName || powiatName) &&
+      alert.targetMunicipalities.some(
+        (m) =>
+          (cityName && matchesPolishGeoName(m, cityName)) ||
+          (scope === 'powiat' && powiatName && matchesPolishGeoName(m, powiatName))
+      )
+  );
+
+  const hasCounties = Boolean(alert.targetCounties && alert.targetCounties.length > 0);
+  const hasMunis = Boolean(alert.targetMunicipalities && alert.targetMunicipalities.length > 0);
+
+  if (scope === 'gmina') {
+    if (hasMunis) {
+      if (muniMatched) return true;
+      if (countyMatched && hasCounties) return true;
+      if (distKm !== null && distKm <= 18) return true;
+      return false;
+    }
+    if (hasCounties) {
+      if (!powiatName && !cityName) return true;
+      return countyMatched;
+    }
+    if (distKm !== null) {
+      return distKm <= 18;
+    }
+    return true;
+  }
+
+  // scope === 'powiat'
+  if (hasCounties) {
+    if (!powiatName && !cityName) return true;
+    return countyMatched || muniMatched || (distKm !== null && distKm <= 35);
+  }
+  if (hasMunis) {
+    return muniMatched || (distKm !== null && distKm <= 35);
+  }
+  if (distKm !== null) {
+    return distKm <= 35;
+  }
+  return true;
+}
+
+export function filterAlertsByScope(
+  alerts: RegionalAlert[],
+  opts: {
+    provinceId: VoivodeshipId | null;
+    adminArea: PolishAdminArea | null;
+    scope: WarningScopeLevel;
+    userCoords?: { lat?: number; lon?: number };
+    userCityName?: string;
+    dedupeByPhenomenon?: boolean;
+  }
+): RegionalAlert[] {
+  const matched = alerts.filter((a) => alertMatchesScope(a, opts));
+  if (!opts.dedupeByPhenomenon) return matched;
+
+  // For the active single-location feed, collapse multiple waves of the same meteo phenomenon (keep ongoing or nearest upcoming).
+  const byPhenom = new Map<string, RegionalAlert>();
+  for (const a of matched) {
+    const key = `${a.category}::${normalizePhenomenonKey(a.title)}`;
+    if (!byPhenom.has(key)) {
+      byPhenom.set(key, a);
+    }
+  }
+  return Array.from(byPhenom.values());
+}
+
+export function formatAlertTargetSummary(
+  alert: RegionalAlert,
+  adminArea: PolishAdminArea | null
+): string | null {
+  if (alert.terytCodes && alert.terytCodes.length > 0) {
+    const matchesMyCounty = Boolean(
+      adminArea?.teryt4 && alert.terytCodes.some((t) => t.slice(0, 4) === adminArea.teryt4)
+    );
+    const total = alert.terytCodes.length;
+    if (matchesMyCounty && adminArea?.powiatName) {
+      return total > 1
+        ? `${formatPowiatDisplay(adminArea.powiatName)} (+${total - 1} in.)`
+        : formatPowiatDisplay(adminArea.powiatName);
+    }
+    return `${total} ${total === 1 ? 'powiat' : total < 5 ? 'powiaty' : 'powiatów'} (TERYT)`;
+  }
+  if (alert.targetMunicipalities && alert.targetMunicipalities.length > 0 && alert.targetCounties && alert.targetCounties.length > 0) {
+    return `${alert.targetMunicipalities.slice(0, 2).join(', ')} · pow. ${alert.targetCounties.slice(0, 2).join(', ')}`;
+  }
+  if (alert.targetCounties && alert.targetCounties.length > 0) {
+    const shown = alert.targetCounties.slice(0, 3).join(', ');
+    const extra = alert.targetCounties.length > 3 ? ` +${alert.targetCounties.length - 3}` : '';
+    return `pow. ${shown}${extra}`;
+  }
+  if (alert.targetMunicipalities && alert.targetMunicipalities.length > 0) {
+    const shown = alert.targetMunicipalities.slice(0, 3).join(', ');
+    const extra = alert.targetMunicipalities.length > 3 ? ` +${alert.targetMunicipalities.length - 3}` : '';
+    return shown + extra;
+  }
+  return null;
 }
 
 export async function fetchRegionalWarnings(): Promise<RegionalWarningsState> {

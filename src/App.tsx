@@ -25,6 +25,7 @@ import type {
   LocalTrainingPlan,
   MobileTabId,
   MobileViewMode,
+  PolishAdminArea,
   RegionalWarningsState,
   RunnerProfile,
   RunnerRace,
@@ -36,6 +37,7 @@ import type {
   SurfaceStyle,
   TextScaleId,
   ThemeId,
+  WarningScopeLevel,
   WeatherApiResponse,
 } from './types/meteo';
 import {
@@ -44,8 +46,10 @@ import {
 } from './utils/layoutOrder';
 import {
   fetchRegionalWarnings,
+  filterAlertsByScope,
   isAlertOngoing,
   resolveLocationVoivodeship,
+  resolvePolishAdminArea,
   resolveRegionalAlerts,
   SEVERITY_RANK,
 } from './utils/rsoService';
@@ -223,6 +227,20 @@ export default function App() {
     imgwLoaded: false,
     error: null,
   });
+  const [warningScope, setWarningScope] = useState<WarningScopeLevel>(() => {
+    const raw = localStorage.getItem('meteoWarningScope');
+    return raw === 'powiat' || raw === 'voivodeship' ? raw : 'gmina';
+  });
+  const handleChangeWarningScope = useCallback((next: WarningScopeLevel) => {
+    setWarningScope(next);
+    try {
+      localStorage.setItem('meteoWarningScope', next);
+    } catch {
+      // ignore quota errors
+    }
+  }, []);
+  const [adminArea, setAdminArea] = useState<PolishAdminArea | null>(null);
+  const [adminAreaResolvedKey, setAdminAreaResolvedKey] = useState<string | null>(null);
 
   // UI overlays
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -608,15 +626,66 @@ export default function App() {
     return () => controller.abort();
   }, [weatherLat, weatherLon]);
 
+  const weatherLocName = weather?.location?.name || '';
+  const weatherLocRegion = weather?.location?.region || '';
+  const weatherLocCountry = weather?.location?.country || '';
+  const weatherLocLat = weather?.location?.lat;
+  const weatherLocLon = weather?.location?.lon;
+  const currentLocKey = weather?.location
+    ? `${weatherLocLat ?? ''},${weatherLocLon ?? ''},${weatherLocName}`
+    : null;
+
+  useEffect(() => {
+    if (!currentLocKey) {
+      setAdminArea(null);
+      setAdminAreaResolvedKey(null);
+      return;
+    }
+    const countryNorm = weatherLocCountry.toLowerCase().trim();
+    const isPl = !countryNorm || countryNorm.includes('poland') || countryNorm.includes('polska');
+    if (!isPl) {
+      setAdminArea(null);
+      setAdminAreaResolvedKey(currentLocKey);
+      return;
+    }
+
+    let cancelled = false;
+    setAdminArea(null);
+    void resolvePolishAdminArea({
+      name: weatherLocName,
+      region: weatherLocRegion,
+      country: weatherLocCountry,
+      lat: weatherLocLat,
+      lon: weatherLocLon,
+    }).then((area) => {
+      if (!cancelled) {
+        setAdminArea(area);
+        setAdminAreaResolvedKey(currentLocKey);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentLocKey, weatherLocName, weatherLocRegion, weatherLocCountry, weatherLocLat, weatherLocLon]);
+
   const mobileAlertBadge = useMemo(() => {
     const loc = weather?.location;
     const countryNorm = String(loc?.country || '').toLowerCase().trim();
     const isPoland = !countryNorm || countryNorm.includes('poland') || countryNorm.includes('polska');
+    const isAdminReady = !isPoland || (currentLocKey !== null && adminAreaResolvedKey === currentLocKey);
 
     const province = isPoland && loc ? resolveLocationVoivodeship(loc) : null;
-    const provinceAlerts = province
-      ? resolvedRsoState.alerts.filter((a) => a.provinces.includes(province))
-      : [];
+    const provinceAlerts =
+      province && isAdminReady
+        ? filterAlertsByScope(resolvedRsoState.alerts, {
+            provinceId: province,
+            adminArea,
+            scope: warningScope,
+            userCoords: loc ? { lat: loc.lat, lon: loc.lon } : undefined,
+            userCityName: loc?.name,
+            dedupeByPhenomenon: true,
+          })
+        : [];
     const weatherAlerts = !isPoland && loc
       ? (weather?.alerts?.alert || []).filter((a) => {
           const m = alertMatchesLocation(a, loc);
@@ -640,7 +709,7 @@ export default function App() {
       upcomingCount,
       severe,
     };
-  }, [weather, resolvedRsoState.alerts, nowTick]);
+  }, [weather, resolvedRsoState.alerts, nowTick, currentLocKey, adminAreaResolvedKey, adminArea, warningScope]);
 
   // Automatically surface active regional, weather, and smog warnings on every app launch & location change
   useEffect(() => {
@@ -650,13 +719,24 @@ export default function App() {
     const loc = weather.location;
     const countryNorm = String(loc?.country || '').toLowerCase().trim();
     const isPoland = !countryNorm || countryNorm.includes('poland') || countryNorm.includes('polska');
+    if (isPoland && (!currentLocKey || adminAreaResolvedKey !== currentLocKey)) {
+      return;
+    }
     const province = isPoland && loc ? resolveLocationVoivodeship(loc) : null;
     const regional = province
-      ? resolvedRsoState.alerts.filter((a) => a.provinces.includes(province))
+      ? filterAlertsByScope(resolvedRsoState.alerts, {
+          provinceId: province,
+          adminArea,
+          scope: warningScope,
+          userCoords: loc ? { lat: loc.lat, lon: loc.lon } : undefined,
+          userCityName: loc?.name,
+          dedupeByPhenomenon: true,
+        })
       : [];
 
     for (const a of regional) {
-      const key = `rso:${a.id}:${province || 'all'}`;
+      const areaKey = adminArea?.teryt6 || adminArea?.teryt4 || province || 'all';
+      const key = `rso:${a.id}:${warningScope}:${areaKey}`;
       if (!seenSet.has(key)) {
         seenSet.add(key);
         const ongoing = isAlertOngoing(a, nowTick);
@@ -705,6 +785,11 @@ export default function App() {
     resolvedRsoState.alerts,
     nowTick,
     pushNotification,
+    notify,
+    currentLocKey,
+    adminAreaResolvedKey,
+    adminArea,
+    warningScope,
   ]);
 
   useEffect(() => {
@@ -2110,6 +2195,9 @@ export default function App() {
               activeWarningsCount={mobileAlertBadge.count}
               upcomingWarningsCount={mobileAlertBadge.upcomingCount}
               hasSevereWarning={mobileAlertBadge.severe}
+              adminArea={adminArea}
+              warningScope={warningScope}
+              onChangeWarningScope={handleChangeWarningScope}
               verticalSidebar={false}
               mobileMode={isMobileUi}
               widgetOrder={orderConfig.warningsWidgets}

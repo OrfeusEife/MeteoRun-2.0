@@ -1,10 +1,17 @@
 import { ShieldAlert, ShieldCheck } from 'lucide-react';
-import type { RegionalAlert } from '../types/meteo';
-import { formatAlertDateTime, isAlertOngoing, isSecurityAllClear } from '../utils/rsoService';
+import type { PolishAdminArea, RegionalAlert } from '../types/meteo';
+import {
+  formatAlertDateTime,
+  formatAlertTargetSummary,
+  isAlertOngoing,
+  isSecurityAllClear,
+} from '../utils/rsoService';
 
 interface SecurityAlertsProps {
   alerts: RegionalAlert[];
   provinceName?: string;
+  scopeLabel?: string;
+  adminArea?: PolishAdminArea | null;
   nowTs?: number;
   className?: string;
 }
@@ -18,7 +25,14 @@ function startMs(a: RegionalAlert): number {
  * Security / civil-protection communiqués from RSO/RCB (e.g. air attacks on Ukraine near the border, scrambled aircraft).
  * Deliberately separate from meteo warnings: not counted in the warnings badge and never mixed with air quality.
  */
-export function SecurityAlerts({ alerts, provinceName, nowTs = Date.now(), className = '' }: SecurityAlertsProps) {
+export function SecurityAlerts({
+  alerts,
+  provinceName,
+  scopeLabel,
+  adminArea = null,
+  nowTs = Date.now(),
+  className = '',
+}: SecurityAlertsProps) {
   if (alerts.length === 0) return null;
 
   const rows = alerts.map((a) => ({ a, allClear: isSecurityAllClear(a), ongoing: isAlertOngoing(a, nowTs) }));
@@ -47,43 +61,51 @@ export function SecurityAlerts({ alerts, provinceName, nowTs = Date.now(), class
             {rows.length}
           </span>
         </h3>
-        {provinceName && (
-          <span className="text-xs text-[var(--text-muted)]">woj. {provinceName.toLowerCase()}</span>
+        {(scopeLabel || provinceName) && (
+          <span className="text-xs text-[var(--text-muted)]">
+            {scopeLabel || `woj. ${provinceName!.toLowerCase()}`}
+          </span>
         )}
       </div>
 
       <div className="thin-scroll max-h-[26rem] divide-y divide-[var(--border-subtle)] overflow-y-auto pr-1">
-        {rows.map(({ a, allClear, ongoing }) => (
-          <div key={a.id} className="py-3 text-xs first:pt-0 last:pb-0">
-            <div className="flex items-start justify-between gap-2">
-              <div className="font-semibold text-[var(--text-primary)]">{a.title}</div>
-              <span
-                className={`shrink-0 rounded-md border px-1.5 py-0.5 text-xs font-semibold ${
-                  allClear
-                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                    : ongoing
-                    ? 'border-red-500/45 bg-red-500/10 text-red-700 dark:text-red-300'
-                    : 'border-[var(--border-subtle)] bg-[var(--surface-muted)] text-[var(--text-muted)]'
-                }`}
-              >
-                {allClear ? 'Odwołanie' : ongoing ? 'Trwa teraz' : 'Zapowiedź'}
-              </span>
+        {rows.map(({ a, allClear, ongoing }) => {
+          const targetSummary = formatAlertTargetSummary(a, adminArea);
+          return (
+            <div key={a.id} className="py-3 text-xs first:pt-0 last:pb-0">
+              <div className="flex items-start justify-between gap-2">
+                <div className="font-semibold text-[var(--text-primary)]">{a.title}</div>
+                <span
+                  className={`shrink-0 rounded-md border px-1.5 py-0.5 text-xs font-semibold ${
+                    allClear
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                      : ongoing
+                      ? 'border-red-500/45 bg-red-500/10 text-red-700 dark:text-red-300'
+                      : 'border-[var(--border-subtle)] bg-[var(--surface-muted)] text-[var(--text-muted)]'
+                  }`}
+                >
+                  {allClear ? 'Odwołanie' : ongoing ? 'Trwa teraz' : 'Zapowiedź'}
+                </span>
+              </div>
+              {targetSummary && (
+                <div className="mt-1 text-xs font-medium text-[var(--text-secondary)]">Obszar: {targetSummary}</div>
+              )}
+              {a.shortcut && <p className="mt-1.5 leading-relaxed text-[var(--text-secondary)]">{a.shortcut}</p>}
+              <div className="font-mono-num mt-1.5 flex flex-wrap gap-x-3 text-xs text-[var(--text-muted)]">
+                <span>Od: {formatAlertDateTime(a.validFrom)}</span>
+                <span>Do: {formatAlertDateTime(a.validTo)}</span>
+              </div>
+              {a.content && a.content !== a.shortcut && (
+                <details className="mt-1.5 text-xs text-[var(--text-muted)]">
+                  <summary className="cursor-pointer font-medium hover:text-[var(--text-primary)]">
+                    Szczegóły komunikatu
+                  </summary>
+                  <div className="mt-1 whitespace-pre-line leading-relaxed text-[var(--text-secondary)]">{a.content}</div>
+                </details>
+              )}
             </div>
-            {a.shortcut && <p className="mt-1.5 leading-relaxed text-[var(--text-secondary)]">{a.shortcut}</p>}
-            <div className="font-mono-num mt-1.5 flex flex-wrap gap-x-3 text-xs text-[var(--text-muted)]">
-              <span>Od: {formatAlertDateTime(a.validFrom)}</span>
-              <span>Do: {formatAlertDateTime(a.validTo)}</span>
-            </div>
-            {a.content && a.content !== a.shortcut && (
-              <details className="mt-1.5 text-xs text-[var(--text-muted)]">
-                <summary className="cursor-pointer font-medium hover:text-[var(--text-primary)]">
-                  Szczegóły komunikatu
-                </summary>
-                <div className="mt-1 whitespace-pre-line leading-relaxed text-[var(--text-secondary)]">{a.content}</div>
-              </details>
-            )}
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

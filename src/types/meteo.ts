@@ -341,6 +341,18 @@ export type RegionalAlertSeverity = 'high' | 'medium' | 'low' | 'info';
 
 export type RegionalAlertCategory = 'meteo' | 'hydro' | 'air' | 'road' | 'general' | 'water' | 'security';
 
+export type WarningScopeLevel = 'gmina' | 'powiat' | 'voivodeship';
+
+export interface PolishAdminArea {
+  voivodeshipId: VoivodeshipId;
+  voivodeshipName: string;
+  powiatName: string;
+  gminaName: string;
+  teryt4: string;
+  teryt6: string;
+  source: 'uldk' | 'fallback';
+}
+
 export interface RegionalAlert {
   id: string;
   source: 'RSO' | 'IMGW-Meteo' | 'IMGW-Hydro' | 'RSO + IMGW';
@@ -352,6 +364,11 @@ export interface RegionalAlert {
   degree?: number;
   isRsoAlarm?: boolean;
   provinces: VoivodeshipId[];
+  terytCodes?: string[];
+  targetCounties?: string[];
+  targetMunicipalities?: string[];
+  latitude?: number;
+  longitude?: number;
   validFrom: string;
   validTo: string;
   probability?: string;
