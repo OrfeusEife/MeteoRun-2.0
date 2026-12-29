@@ -366,6 +366,8 @@ export interface RegionalAlert {
   provinces: VoivodeshipId[];
   terytCodes?: string[];
   targetCounties?: string[];
+  /** Powiat names grouped by the voivodeship they were listed under ('*' = not attributed). Needed because powiat names repeat across voivodeships (e.g. tomaszowski). */
+  targetCountiesByProvince?: Record<string, string[]>;
   targetMunicipalities?: string[];
   latitude?: number;
   longitude?: number;

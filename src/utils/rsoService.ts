@@ -387,18 +387,25 @@ export function matchesPolishGeoName(a: string, b: string): boolean {
 
 function splitPolishList(raw: string): string[] {
   return raw
-    .split(/,|;|\boraz\b|\bi\b/i)
+    // NB: \b is ASCII-only in JS, so \bi\b would cut "iławski" into "i" + "ławski"; split on whitespace-delimited conjunctions
+    .split(/,|;|\s+oraz\s+|\s+i\s+/i)
     .map((s) => s.replace(/^[:\s\-]+|[:\s\-]+$/g, '').trim())
     .filter((s) => s.length >= 3 && !/^(?:wszystk|cal[ey]g?o|wojewodzt|obszar|teren|dla|na|w|z|od|do|o)$/i.test(normalizePl(s)));
 }
 
 function extractRsoGeoTargets(item: RawRsoNewsItem, rawProvs: RawRsoProvince[]): {
   targetCounties: string[];
+  targetCountiesByProvince: Record<string, string[]>;
   targetMunicipalities: string[];
   latitude?: number;
   longitude?: number;
 } {
   const counties = new Set<string>();
+  const countiesByProv: Record<string, Set<string>> = {};
+  const addCounty = (name: string, prov: string) => {
+    counties.add(name);
+    (countiesByProv[prov] ||= new Set<string>()).add(name);
+  };
   const munis = new Set<string>();
 
   for (const p of rawProvs) {
@@ -419,10 +426,19 @@ function extractRsoGeoTargets(item: RawRsoNewsItem, rawProvs: RawRsoProvince[]):
     while ((m = countyRegex.exec(combined)) !== null) {
       let segment = m[1];
       segment = segment.split(/\b(?:o\s+siln|w\s+spraw|dotycz|od\s+dnia|do\s+dnia|prognoz|ludnoś|w\s+godz|obowiąz|ostrzeg|komunikat)\b/i)[0];
+      // Which voivodeship is this list attributed to? Use the closest "województwo X" / "woj. X" right before it.
+      const before = combined.slice(Math.max(0, m.index - 90), m.index);
+      let attributed = '*';
+      const vRx = /(?:wojew[oó]dztw\w*|woj\.)\s+([A-Za-ząćęłńóśźżĄĆĘŁŃÓŚŹŻ]+(?:\s*-\s*[A-Za-ząćęłńóśźżĄĆĘŁŃÓŚŹŻ]+)?)/gi;
+      let vm: RegExpExecArray | null;
+      while ((vm = vRx.exec(before)) !== null) {
+        const id = toVoivodeshipId(vm[1]);
+        if (id) attributed = id;
+      }
       for (const entry of splitPolishList(segment)) {
         const cleaned = entry.replace(/^(?:powiat(?:y|ów|u)?|pow\.)\s+/i, '').trim();
         if (cleaned.length >= 3 && cleaned.length <= 45) {
-          counties.add(cleaned);
+          addCounty(cleaned, attributed);
         }
       }
     }
@@ -463,6 +479,7 @@ function extractRsoGeoTargets(item: RawRsoNewsItem, rawProvs: RawRsoProvince[]):
 
   return {
     targetCounties: Array.from(counties),
+    targetCountiesByProvince: Object.fromEntries(Object.entries(countiesByProv).map(([k, v]) => [k, Array.from(v)])),
     targetMunicipalities: Array.from(munis),
     ...(validCoords ? { latitude: latNum, longitude: lonNum } : {}),
   };
@@ -577,7 +594,7 @@ function parseRsoPayload(newses: RawRsoNewsItem[]): RegionalAlert[] {
     if (provSet.size === 0) continue;
 
     const { category, severity, degree } = classifyRsoItem(item);
-    const { targetCounties, targetMunicipalities, latitude, longitude } = extractRsoGeoTargets(item, rawProvs);
+    const { targetCounties, targetCountiesByProvince, targetMunicipalities, latitude, longitude } = extractRsoGeoTargets(item, rawProvs);
     // Everything is parsed: meteo/air items become warnings, the rest become separate notices (see fetchRegionalWarnings).
 
     out.push({
@@ -591,7 +608,7 @@ function parseRsoPayload(newses: RawRsoNewsItem[]): RegionalAlert[] {
       degree,
       isRsoAlarm: String(item.rso_alarm) === '1',
       provinces: Array.from(provSet),
-      ...(targetCounties.length > 0 ? { targetCounties } : {}),
+      ...(targetCounties.length > 0 ? { targetCounties, targetCountiesByProvince } : {}),
       ...(targetMunicipalities.length > 0 ? { targetMunicipalities } : {}),
       ...(latitude !== undefined && longitude !== undefined ? { latitude, longitude } : {}),
       validFrom: item.valid_from || '',
@@ -865,6 +882,13 @@ export function alertMatchesScope(
   if (!provinceId || !alert.provinces.includes(provinceId)) return false;
   if (scope === 'voivodeship') return true;
 
+  // Powiat names repeat across voivodeships, so use only the list attributed to the user's voivodeship (plus unattributed names).
+  const byProv = alert.targetCountiesByProvince;
+  const counties: string[] =
+    byProv && Object.keys(byProv).length > 0
+      ? [...(byProv[provinceId] || []), ...(byProv['*'] || [])]
+      : alert.targetCounties || [];
+
   const cityName = (adminArea?.gminaName || userCityName || '').trim();
   const powiatName = (adminArea?.powiatName || '').trim();
 
@@ -878,8 +902,8 @@ export function alertMatchesScope(
         return code.slice(0, 4) === adminArea.teryt4;
       });
     }
-    if (alert.targetCounties && alert.targetCounties.length > 0 && powiatName) {
-      return alert.targetCounties.some(
+    if (counties.length > 0 && powiatName) {
+      return counties.some(
         (c) => matchesPolishGeoName(c, powiatName) || (cityName ? matchesPolishGeoName(c, cityName) : false)
       );
     }
@@ -895,10 +919,9 @@ export function alertMatchesScope(
       : null;
 
   const countyMatched = Boolean(
-    alert.targetCounties &&
-      alert.targetCounties.length > 0 &&
+    counties.length > 0 &&
       (powiatName || cityName) &&
-      alert.targetCounties.some(
+      counties.some(
         (c) =>
           (powiatName && matchesPolishGeoName(c, powiatName)) ||
           (cityName && matchesPolishGeoName(c, cityName))
@@ -916,7 +939,7 @@ export function alertMatchesScope(
       )
   );
 
-  const hasCounties = Boolean(alert.targetCounties && alert.targetCounties.length > 0);
+  const hasCounties = counties.length > 0;
   const hasMunis = Boolean(alert.targetMunicipalities && alert.targetMunicipalities.length > 0);
 
   if (scope === 'gmina') {
@@ -927,7 +950,7 @@ export function alertMatchesScope(
       return false;
     }
     if (hasCounties) {
-      if (!powiatName && !cityName) return true;
+      if (!powiatName) return true;
       return countyMatched;
     }
     if (distKm !== null) {
@@ -938,8 +961,10 @@ export function alertMatchesScope(
 
   // scope === 'powiat'
   if (hasCounties) {
-    if (!powiatName && !cityName) return true;
-    return countyMatched || muniMatched || (distKm !== null && distKm <= 35);
+    // Powiat unknown (ULDK unavailable): never hide a warning the user may be covered by.
+    if (!powiatName) return true;
+    // Powiat known: the listed powiats decide (no distance fallback, the scope is the powiat).
+    return countyMatched || muniMatched;
   }
   if (hasMunis) {
     return muniMatched || (distKm !== null && distKm <= 35);
