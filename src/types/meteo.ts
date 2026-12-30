@@ -286,6 +286,8 @@ export interface WeatherApiResponse {
   alerts?: {
     alert?: WeatherAlert[];
   };
+  /** Id dostawcy, który zwrócił dane (patrz utils/weatherProviders.ts). */
+  provider?: string;
 }
 
 export interface BackupPayload {

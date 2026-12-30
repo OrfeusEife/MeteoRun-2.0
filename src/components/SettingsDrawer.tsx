@@ -38,9 +38,10 @@ import type {
   ThemeId,
 } from '../types/meteo';
 import { calculateDefaultHrZones } from '../utils/runnerMath';
+import { PROVIDER_OPTIONS, WEATHER_API_SIGNUP_URL, type WeatherProviderId } from '../utils/weatherProviders';
 import { WeatherIcon } from './WeatherIcon';
 
-export type SettingsTab = 'profile' | 'records' | 'gear' | 'appearance' | 'data';
+export type SettingsTab = 'profile' | 'records' | 'gear' | 'appearance' | 'pogoda' | 'data';
 
 interface SettingsDrawerProps {
   open: boolean;
@@ -59,6 +60,8 @@ interface SettingsDrawerProps {
   startSection: StartSectionId;
   textScale: TextScaleId;
   bgAnim: boolean;
+  weatherProvider: WeatherProviderId;
+  weatherApiKey: string;
   onSaveProfile: (p: RunnerProfile) => void;
   onSaveRecords: (r: RunnerRecords) => void;
   onOpenAddShoe: () => void;
@@ -73,6 +76,8 @@ interface SettingsDrawerProps {
   onChangeStartSection: (section: StartSectionId) => void;
   onChangeTextScale: (scale: TextScaleId) => void;
   onToggleBgAnim: () => void;
+  onChangeWeatherProvider: (id: WeatherProviderId) => void;
+  onChangeWeatherApiKey: (key: string) => void;
   onExportData: () => void;
   onRequestImportData: (payload: BackupPayload) => void;
   onOpenImportActivities: () => void;
@@ -107,6 +112,8 @@ export function SettingsDrawer({
   startSection,
   textScale,
   bgAnim,
+  weatherProvider,
+  weatherApiKey,
   onSaveProfile,
   onSaveRecords,
   onOpenAddShoe,
@@ -121,6 +128,8 @@ export function SettingsDrawer({
   onChangeStartSection,
   onChangeTextScale,
   onToggleBgAnim,
+  onChangeWeatherProvider,
+  onChangeWeatherApiKey,
   onExportData,
   onRequestImportData,
   onOpenImportActivities,
@@ -165,6 +174,11 @@ export function SettingsDrawer({
     setFormRecords(records);
   }, [records]);
 
+  const [weatherApiKeyStr, setWeatherApiKeyStr] = useState(weatherApiKey);
+  useEffect(() => {
+    setWeatherApiKeyStr(weatherApiKey);
+  }, [weatherApiKey]);
+
   if (!open) return null;
 
   const getShoeMileage = (s: RunnerShoe) =>
@@ -194,6 +208,7 @@ export function SettingsDrawer({
     { id: 'records', label: 'PB' },
     { id: 'gear', label: 'Sprzęt' },
     { id: 'appearance', label: 'Wygląd' },
+    { id: 'pogoda', label: 'Pogoda' },
     { id: 'data', label: 'Dane' },
   ];
 
@@ -222,7 +237,7 @@ export function SettingsDrawer({
         </div>
 
         {/* Tabs */}
-        <div className="grid grid-cols-5 gap-1 border-b border-[var(--border-subtle)] bg-[var(--surface-muted)] p-2">
+        <div className="grid grid-cols-6 gap-1 border-b border-[var(--border-subtle)] bg-[var(--surface-muted)] p-2">
           {tabs.map((t) => (
             <button
               key={t.id}
@@ -875,6 +890,101 @@ export function SettingsDrawer({
                     </button>
                   ))}
                 </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'pogoda' && (
+            <div className="flex flex-col gap-5">
+              {/* Weather Provider */}
+              <div>
+                <div className="mb-2 text-xs font-semibold text-[var(--text-secondary)]">Dostawca prognozy</div>
+                <div className="grid grid-cols-1 gap-1.5">
+                  {PROVIDER_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onChangeWeatherProvider(opt.id)}
+                      className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left transition-colors ${
+                        weatherProvider === opt.id
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--surface-muted)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold">{opt.label}</div>
+                        <div className="mt-0.5 text-xs leading-snug text-[var(--text-muted)]">{opt.desc}</div>
+                      </div>
+                      {weatherProvider === opt.id && (
+                        <span className="shrink-0 text-xs font-semibold">Aktywny</span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+                {weatherProvider === 'weatherapi' && !weatherApiKey.trim() && (
+                  <p className="mt-2 text-xs font-semibold text-amber-600 dark:text-amber-400">
+                    Wybrano WeatherAPI, ale klucz nie jest zapisany — dopóki go nie dodasz poniżej, prognoza pobierze się
+                    z zapasowych dostawców.
+                  </p>
+                )}
+              </div>
+
+              {/* WeatherAPI key */}
+              <div>
+                <div className="mb-2 text-xs font-semibold text-[var(--text-secondary)]">
+                  Klucz WeatherAPI (opcjonalny)
+                </div>
+                <p className="mb-2 text-xs leading-snug text-[var(--text-muted)]">
+                  Darmowy klucz zbierzesz na{' '}
+                  <a
+                    href={WEATHER_API_SIGNUP_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-semibold text-[var(--accent)] underline"
+                  >
+                    weatherapi.com
+                  </a>
+                  . Aplikacja nie ma już własnego klucza — Twój zapisujemy tylko w tej przeglądarce (localStorage) i
+                  wysyłamy wyłącznie do api.weatherapi.com.
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    type="password"
+                    value={weatherApiKeyStr}
+                    onChange={(e) => setWeatherApiKeyStr(e.target.value)}
+                    placeholder="Wklej swój klucz API…"
+                    className={`${inputCls} flex-1`}
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => onChangeWeatherApiKey(weatherApiKeyStr.trim())}
+                    className="shrink-0 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-bold text-white transition-opacity hover:opacity-90"
+                  >
+                    Zapisz
+                  </button>
+                </div>
+                {weatherApiKey && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWeatherApiKeyStr('');
+                      onChangeWeatherApiKey('');
+                    }}
+                    className="mt-2 self-start text-xs font-semibold text-[var(--text-muted)] underline transition-colors hover:text-[var(--text-primary)]"
+                  >
+                    Usuń zapisany klucz
+                  </button>
+                )}
+              </div>
+
+              {/* Info */}
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-muted)] p-3 text-xs leading-snug text-[var(--text-muted)]">
+                Open-Meteo, yr.no, wttr.in i Bright Sky działają bez klucza — przeglądarka pobiera je wprost z ich API.
+                7Timer! oraz ostrzeżenia RSO/IMGW przechodzą przez Workera MeteoRun; po zmianach w jego kodie wdróż go
+                ponownie (<code>cd worker && npx wrangler deploy</code>). Tryb Auto próbuje dostawców po kolei i zostaje
+                przy pierwszym, który odpowie.
               </div>
             </div>
           )}

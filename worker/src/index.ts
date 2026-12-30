@@ -1,28 +1,28 @@
 /**
- * MeteoRun weather proxy (Cloudflare Worker).
+ * MeteoRun Worker (Cloudflare Worker).
  *
  * Routes (GET only):
- *   /search?q=...      -> WeatherAPI search.json
- *   /forecast?q=...    -> WeatherAPI forecast.json (days/aqi/alerts/lang are set here)
- *   /rso               -> TVP RSO communiqués feed (JSON)
- *   /imgw              -> IMGW meteo warnings (JSON)
+ *   /7timer?lat=&lon=[&product=civil]  -> 7Timer! api.pl (JSON; model GFS)
+ *   /rso                               -> TVP RSO communiqués feed (JSON)
+ *   /imgw                              -> IMGW meteo warnings (JSON)
  *
- * The WeatherAPI key is read from the WEATHER_API_KEY secret and never reaches the client.
+ * Worker nie przechowuje już klucza WeatherAPI — prognozę pobiera się wprost z
+ * przeglądarki: WeatherAPI z własnym kluczem odwiedzającego lub dostawcy bez klucza
+ * (Open-Meteo, yr.no, wttr.in, Bright Sky). Zostawiono tu tylko źródła, których
+ * przeglądarka nie obsłuży bezpośrednio: 7Timer! (brak nagłówków CORS) oraz RSO/IMGW.
  * Requests from origins that are not in ALLOWED_ORIGINS are rejected with 403.
  */
 
 export interface Env {
-  WEATHER_API_KEY: string;
   ALLOWED_ORIGINS?: string;
-  FORECAST_DAYS?: string;
 }
 
-const WEATHER_API = 'https://api.weatherapi.com/v1';
+const SEVEN_TIMER_URL = 'https://www.7timer.info/bin/api.pl';
 const RSO_URL = 'https://komunikaty.tvp.pl/komunikatyxml/wszystkie/wszystkie/0?_format=json';
 const IMGW_URL = 'https://danepubliczne.imgw.pl/api/data/warningsmeteo';
 const JSON_CT = 'application/json; charset=utf-8';
-const MAX_Q_LENGTH = 100;
-const UPSTREAM_TIMEOUT_MS = 7000;
+const UPSTREAM_TIMEOUT_MS = 8000;
+const SEVEN_TIMER_PRODUCTS = new Set(['civil', 'civillight', 'astro', 'meteo', 'two']);
 
 function corsHeaders(origin: string): Record<string, string> {
   return {
@@ -58,36 +58,23 @@ export default {
     const path = url.pathname;
     let upstreamUrl = '';
     let ttl = 0;
-    let cacheId = url.origin + path;
-    // Per-visitor responses (auto:ip) must never be read from or written to the shared cache.
-    let personal = false;
+    const cacheId = url.origin + path;
 
-    if (path === '/forecast' || path === '/search') {
-      if (!env.WEATHER_API_KEY) return json({ error: { message: 'Proxy is not configured' } }, 500, cors);
-      let q = (url.searchParams.get('q') || '').trim();
-      if (!q || q.length > MAX_Q_LENGTH) return json({ error: { message: 'Invalid query' } }, 400, cors);
-
-      // The Worker's own IP is a Cloudflare datacenter, so resolve the visitor's IP instead of passing auto:ip on.
-      if (q.toLowerCase() === 'auto:ip') {
-        const ip = request.headers.get('CF-Connecting-IP');
-        const cf = (request as Request & { cf?: { latitude?: string | number; longitude?: string | number } }).cf;
-        if (ip) q = ip;
-        else if (cf?.latitude && cf?.longitude) q = `${cf.latitude},${cf.longitude}`;
-        else return json({ error: { message: 'Cannot determine location' } }, 400, cors);
-        personal = true;
+    if (path === '/7timer') {
+      const lat = Number(url.searchParams.get('lat'));
+      const lon = Number(url.searchParams.get('lon'));
+      if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lon) || lon < -180 || lon > 180) {
+        return json({ error: { message: 'Invalid lat/lon' } }, 400, cors);
       }
-
-      const key = encodeURIComponent(env.WEATHER_API_KEY);
-      if (path === '/forecast') {
-        const days = Math.min(Math.max(parseInt(env.FORECAST_DAYS || '4', 10) || 4, 1), 14);
-        upstreamUrl = `${WEATHER_API}/forecast.json?key=${key}&q=${encodeURIComponent(q)}&days=${days}&aqi=yes&alerts=yes&lang=pl`;
-        ttl = 300;
-      } else {
-        upstreamUrl = `${WEATHER_API}/search.json?key=${key}&q=${encodeURIComponent(q)}`;
-        ttl = 3600;
+      const product = (url.searchParams.get('product') || 'civil').toLowerCase();
+      if (!SEVEN_TIMER_PRODUCTS.has(product)) {
+        return json({ error: { message: 'Invalid product' } }, 400, cors);
       }
-      // The cache key never contains the API key.
-      cacheId += '?q=' + encodeURIComponent(q.toLowerCase());
+      // 7Timer expects coordinates rounded to 0.001.
+      const latR = Math.round(lat * 1000) / 1000;
+      const lonR = Math.round(lon * 1000) / 1000;
+      upstreamUrl = `${SEVEN_TIMER_URL}?lat=${latR}&lon=${lonR}&product=${product}&output=json`;
+      ttl = 3600; // 7Timer refreshes four times a day.
     } else if (path === '/rso') {
       upstreamUrl = RSO_URL;
       ttl = 600;
@@ -100,7 +87,7 @@ export default {
 
     const cache = caches.default;
     const cacheKey = new Request(cacheId);
-    const hit = personal ? undefined : await cache.match(cacheKey);
+    const hit = await cache.match(cacheKey);
     if (hit) {
       return new Response(hit.body, { status: hit.status, headers: { 'Content-Type': JSON_CT, 'X-Cache': 'HIT', ...cors } });
     }
@@ -108,7 +95,7 @@ export default {
     let res: Response;
     try {
       res = await fetch(upstreamUrl, {
-        headers: { Accept: 'application/json', 'User-Agent': 'MeteoRun-proxy/1.0' },
+        headers: { Accept: 'application/json', 'User-Agent': 'MeteoRun-proxy/1.1' },
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       });
     } catch {
@@ -116,7 +103,7 @@ export default {
     }
 
     const body = await res.text();
-    if (res.status === 200 && !personal) {
+    if (res.status === 200) {
       ctx.waitUntil(
         cache.put(
           cacheKey,
@@ -124,8 +111,6 @@ export default {
         )
       );
     }
-    const outHeaders: Record<string, string> = { 'Content-Type': JSON_CT, 'X-Cache': 'MISS', ...cors };
-    if (personal) outHeaders['Cache-Control'] = 'private, no-store';
-    return new Response(body, { status: res.status, headers: outHeaders });
+    return new Response(body, { status: res.status, headers: { 'Content-Type': JSON_CT, 'X-Cache': 'MISS', ...cors } });
   },
 };

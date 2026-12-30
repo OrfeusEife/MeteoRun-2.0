@@ -1,5 +1,5 @@
-import { WEATHER_CODE_TRANSLATIONS, WEATHER_ICONS, WEATHER_PROXY_BASE } from '../constants/weather';
-import type { WeatherApiResponse, WeatherForecastDay } from '../types/meteo';
+import type { WeatherApiResponse } from '../types/meteo';
+import { fetchForecastViaProviders, getWeatherApiKey, searchWeatherApi } from './weatherProviders';
 
 export interface CitySuggestion {
   id: string;
@@ -272,15 +272,6 @@ interface OpenMeteoGeoResult {
   population?: number;
 }
 
-interface WeatherApiSearchItem {
-  id?: number;
-  name: string;
-  region?: string;
-  country?: string;
-  lat: number;
-  lon: number;
-}
-
 async function queryOpenMeteoGeo(name: string, signal?: AbortSignal): Promise<CitySuggestion[]> {
   const clean = name.trim();
   if (clean.length < 2) return [];
@@ -307,15 +298,14 @@ async function queryOpenMeteoGeo(name: string, signal?: AbortSignal): Promise<Ci
 }
 
 async function queryWeatherApiSearch(query: string, signal?: AbortSignal): Promise<CitySuggestion[]> {
+  // WeatherAPI search.json wywoływane wprost z przeglądarki kluczem użytkownika.
+  // Bez klucza ten fallback po prostu odpada (geokodowanie Open-Meteo zostaje źródłem głównym).
+  const key = getWeatherApiKey();
+  if (!key) return [];
   const clean = query.trim();
   if (clean.length < 2) return [];
   try {
-    const res = await fetch(`${WEATHER_PROXY_BASE}/search?q=${encodeURIComponent(clean)}`, {
-      signal,
-    });
-    if (!res.ok) return [];
-    const list = (await res.json()) as WeatherApiSearchItem[];
-    if (!Array.isArray(list)) return [];
+    const list = await searchWeatherApi(key, clean, signal);
     return list.map((item, idx) => ({
       id: `wa_${item.id ?? idx}_${item.lat}_${item.lon}`,
       name: item.name,
@@ -408,137 +398,10 @@ export async function searchCitySuggestions(rawQuery: string, signal?: AbortSign
   return deduplicateSuggestions(results, countryHintNorm, cityNorm).slice(0, 6);
 }
 
-function mapWmoToWeatherApiCode(wmo: number): number {
-  if (wmo === 0) return 1000;
-  if (wmo === 1 || wmo === 2) return 1003;
-  if (wmo === 3) return 1006;
-  if (wmo === 45) return 1135;
-  if (wmo === 48) return 1147;
-  if (wmo === 51 || wmo === 53 || wmo === 55) return 1153;
-  if (wmo === 56 || wmo === 57) return 1168;
-  if (wmo === 61) return 1183;
-  if (wmo === 63) return 1189;
-  if (wmo === 65) return 1195;
-  if (wmo === 66 || wmo === 67) return 1198;
-  if (wmo === 71) return 1213;
-  if (wmo === 73) return 1219;
-  if (wmo === 75) return 1225;
-  if (wmo === 77) return 1237;
-  if (wmo === 80) return 1240;
-  if (wmo === 81) return 1243;
-  if (wmo === 82) return 1246;
-  if (wmo === 85) return 1255;
-  if (wmo === 86) return 1258;
-  if (wmo === 95) return 1273;
-  if (wmo === 96 || wmo === 99) return 1276;
-  return 1006;
-}
-
-interface OpenMeteoDailyExtendResponse {
-  daily?: {
-    time?: string[];
-    weather_code?: number[];
-    temperature_2m_max?: number[];
-    temperature_2m_min?: number[];
-    wind_speed_10m_max?: number[];
-    precipitation_sum?: number[];
-    precipitation_probability_max?: number[];
-  };
-}
-
-async function extendForecastToTenUpcomingDays(data: WeatherApiResponse): Promise<WeatherApiResponse> {
-  const existingDays = data.forecast?.forecastday || [];
-  const todayDateStr = data.location?.localtime?.slice(0, 10) || existingDays[0]?.date || '';
-  const existingUpcomingCount = existingDays.filter((d) => d.date !== todayDateStr).length;
-  if (existingUpcomingCount >= 10) return data;
-
-  const lat = data.location?.lat;
-  const lon = data.location?.lon;
-  if (typeof lat !== 'number' || typeof lon !== 'number') return data;
-
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 3000);
-  try {
-    const res = await fetch(
-      `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
-        `&daily=weather_code,temperature_2m_max,temperature_2m_min,wind_speed_10m_max,precipitation_sum,precipitation_probability_max` +
-        `&forecast_days=12&timezone=auto`,
-      { signal: controller.signal }
-    );
-    if (!res.ok) return data;
-    const om = (await res.json()) as OpenMeteoDailyExtendResponse;
-    const times = om.daily?.time || [];
-    if (times.length === 0) return data;
-
-    const existingDates = new Set(existingDays.map((d) => d.date));
-    const lastKnownDate = existingDays[existingDays.length - 1]?.date || '';
-    const extras: WeatherForecastDay[] = [];
-    const fallbackAstro = existingDays[existingDays.length - 1]?.astro || {
-      sunrise: '06:30 AM',
-      sunset: '05:30 PM',
-      moonrise: '',
-      moonset: '',
-      moon_phase: 'Waxing Crescent',
-    };
-
-    for (let i = 0; i < times.length && existingUpcomingCount + extras.length < 10; i++) {
-      const dateStr = times[i];
-      if (!dateStr || dateStr === todayDateStr || existingDates.has(dateStr) || (lastKnownDate && dateStr <= lastKnownDate)) continue;
-      const wmo = om.daily?.weather_code?.[i] ?? 3;
-      const waCode = mapWmoToWeatherApiCode(wmo);
-      const iconName = WEATHER_ICONS[waCode]?.day || '119.svg';
-      const iconPng = iconName.replace('.svg', '.png');
-      const textPl = WEATHER_CODE_TRANSLATIONS[waCode]?.day || 'Pochmurno';
-
-      extras.push({
-        date: dateStr,
-        day: {
-          maxtemp_c: Number(om.daily?.temperature_2m_max?.[i] ?? 0),
-          mintemp_c: Number(om.daily?.temperature_2m_min?.[i] ?? 0),
-          maxwind_kph: Math.round(Number(om.daily?.wind_speed_10m_max?.[i] ?? 0)),
-          totalprecip_mm: Number(om.daily?.precipitation_sum?.[i] ?? 0),
-          daily_chance_of_rain: Math.round(Number(om.daily?.precipitation_probability_max?.[i] ?? 0)),
-          condition: {
-            code: waCode,
-            text: textPl,
-            icon: `//cdn.weatherapi.com/weather/64x64/day/${iconPng}`,
-          },
-        },
-        astro: fallbackAstro,
-        hour: [],
-      });
-    }
-
-    if (extras.length === 0) return data;
-    return {
-      ...data,
-      forecast: {
-        ...data.forecast,
-        forecastday: [...existingDays, ...extras],
-      },
-    };
-  } catch {
-    return data;
-  } finally {
-    window.clearTimeout(timer);
-  }
-}
-
-async function fetchWeatherApiForecastDirect(query: string): Promise<WeatherApiResponse> {
-  const res = await fetch(`${WEATHER_PROXY_BASE}/forecast?q=${encodeURIComponent(query)}`);
-  const data = (await res.json()) as WeatherApiResponse & { error?: { message?: string } };
-  if (!res.ok || !data || data.error) {
-    const rawMsg = data?.error?.message || '';
-    if (/no matching location/i.test(rawMsg)) {
-      throw new Error('Nie znaleziono takiego miasta. Sprawdź pisownię lub wybierz podpowiedź z listy.');
-    }
-    throw new Error(rawMsg || 'Nie udało się pobrać prognozy');
-  }
-  return extendForecastToTenUpcomingDays(data);
-}
-
 /**
- * Resolves Polish city names (diacritics + exonyms) and coordinates, then fetches WeatherAPI forecast.
+ * Resolves Polish city names (diacritics + exonyms) and coordinates, then fetches
+ * the forecast through the user's provider chain (see weatherProviders.ts).
+ * WeatherAPI is used only with the visitor's own key; the proxy no longer holds one.
  */
 export async function fetchForecastSmart(
   rawQuery: string,
@@ -549,19 +412,26 @@ export async function fetchForecastSmart(
     throw new Error('Wpisz nazwę miasta.');
   }
 
-  // Fast-path: GPS coordinates or auto:ip
+  // Fast-path: GPS coordinates or auto:ip (fetchForecastViaProviders resolves auto:ip
+  // via the visitor's own IP when no WeatherAPI key is set).
   if (trimmed === 'auto:ip' || isLatLonQuery(trimmed)) {
-    const data = await fetchWeatherApiForecastDirect(trimmed);
-    if (options?.preferredDisplayName) {
-      return {
-        ...data,
-        location: {
-          ...data.location,
-          name: options.preferredDisplayName,
-        },
-      };
+    let lat: number | undefined;
+    let lon: number | undefined;
+    if (isLatLonQuery(trimmed)) {
+      const [a, b] = trimmed.split(',');
+      const parsedA = Number.parseFloat(a);
+      const parsedB = Number.parseFloat(b);
+      if (Number.isFinite(parsedA) && Number.isFinite(parsedB)) {
+        lat = parsedA;
+        lon = parsedB;
+      }
     }
-    return data;
+    return fetchForecastViaProviders({
+      lat,
+      lon,
+      query: trimmed,
+      displayName: options?.preferredDisplayName,
+    });
   }
 
   // Try resolving coordinates via Open-Meteo (with short timeout so it stays responsive)
@@ -582,42 +452,47 @@ export async function fetchForecastSmart(
   }
 
   if (topMatch) {
-    const data = await fetchWeatherApiForecastDirect(`${topMatch.lat},${topMatch.lon}`);
-    const displayName = options?.preferredDisplayName || topMatch.name;
-    return {
-      ...data,
-      location: {
-        ...data.location,
-        name: displayName || data.location.name,
-      },
-    };
+    return fetchForecastViaProviders({
+      lat: topMatch.lat,
+      lon: topMatch.lon,
+      displayName: options?.preferredDisplayName || topMatch.name,
+      region: topMatch.admin1,
+      country: topMatch.country,
+    });
   }
 
-  // Fallback: try exonym & ASCII-stripped queries directly on WeatherAPI
-  const fallbacks = buildWeatherApiFallbackQueries(trimmed);
-  let lastError: Error | null = null;
-  const cityOnly = trimmed.split(',')[0].trim();
+  // Fallback: try exonym & ASCII-stripped queries directly on WeatherAPI —
+  // only possible with the visitor's own key (the proxy no longer holds one).
+  if (getWeatherApiKey()) {
+    const fallbacks = buildWeatherApiFallbackQueries(trimmed);
+    let lastError: Error | null = null;
+    const cityOnly = trimmed.split(',')[0].trim();
 
-  for (const candidate of fallbacks) {
-    try {
-      const data = await fetchWeatherApiForecastDirect(candidate);
-      const userCityNorm = normalizeLookupKey(cityOnly);
-      const exonym = POLISH_CITY_EXONYMS[userCityNorm];
-      const keepPolishLabel =
-        options?.preferredDisplayName ||
-        (exonym || stripPolishAndAccents(cityOnly) !== cityOnly ? toTitleCasePolish(cityOnly) : undefined);
+    for (const candidate of fallbacks) {
+      try {
+        const data = await fetchForecastViaProviders({ query: candidate });
+        const userCityNorm = normalizeLookupKey(cityOnly);
+        const exonym = POLISH_CITY_EXONYMS[userCityNorm];
+        const keepPolishLabel =
+          options?.preferredDisplayName ||
+          (exonym || stripPolishAndAccents(cityOnly) !== cityOnly ? toTitleCasePolish(cityOnly) : undefined);
 
-      return {
-        ...data,
-        location: {
-          ...data.location,
-          name: keepPolishLabel || data.location.name,
-        },
-      };
-    } catch (err) {
-      lastError = err instanceof Error ? err : new Error('Nie udało się znaleźć miasta');
+        return {
+          ...data,
+          location: {
+            ...data.location,
+            name: keepPolishLabel || data.location.name,
+          },
+        };
+      } catch (err) {
+        lastError = err instanceof Error ? err : new Error('Nie udało się znaleźć miasta');
+      }
     }
+
+    throw lastError || new Error(`Nie znaleziono lokalizacji „${trimmed}”.`);
   }
 
-  throw lastError || new Error(`Nie znaleziono lokalizacji „${trimmed}”.`);
+  throw new Error(
+    `Nie znaleziono lokalizacji „${trimmed}”. Wpisz klucz WeatherAPI w Ustawienia → Pogoda, aby odblokować wyszukiwanie po nazwie.`
+  );
 }

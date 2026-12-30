@@ -15,6 +15,14 @@ import { WeatherSection } from './components/WeatherSection';
 import { TEXT_SCALE_OPTIONS, THEMES } from './constants/weather';
 import { resolveMobileUiActive, useIsNarrowViewport } from './hooks/useMobileView';
 import { fetchForecastSmart, searchCitySuggestions, type CitySuggestion } from './utils/citySearch';
+import {
+  getActiveProviderLabel,
+  getWeatherApiKey,
+  getWeatherProviderId,
+  setWeatherApiKey,
+  setWeatherProviderId,
+  type WeatherProviderId,
+} from './utils/weatherProviders';
 import type {
   AppNotification,
   BackupPayload,
@@ -216,6 +224,8 @@ export default function App() {
   const [loadingWeather, setLoadingWeather] = useState(false);
   const [locating, setLocating] = useState(false);
   const [weatherError, setWeatherError] = useState<string | null>(null);
+  const [weatherProvider, setWeatherProviderState] = useState<WeatherProviderId>(() => getWeatherProviderId());
+  const [weatherApiKey, setWeatherApiKeyState] = useState<string>(() => getWeatherApiKey());
 
   // RSO & IMGW regional alerts
   const [rsoState, setRsoState] = useState<RegionalWarningsState>({
@@ -436,6 +446,31 @@ export default function App() {
       }
     },
     [notify]
+  );
+
+  // Zmiana dostawcy prognozy od razu przeładowuje pogodę dla bieżącej lokalizacji.
+  const handleChangeWeatherProvider = useCallback(
+    (id: WeatherProviderId) => {
+      setWeatherProviderState(id);
+      setWeatherProviderId(id);
+      const q = weather?.location?.name || localStorage.getItem('meteoLastCity') || 'Warszawa';
+      void fetchWeather(q);
+      notify(`Dostawca prognozy: ${getActiveProviderLabel(id)}`);
+    },
+    [fetchWeather, notify, weather?.location?.name]
+  );
+
+  const handleChangeWeatherApiKey = useCallback(
+    (key: string) => {
+      setWeatherApiKeyState(key);
+      setWeatherApiKey(key);
+      notify(key ? 'Zapisano klucz WeatherAPI.' : 'Usunięto klucz WeatherAPI.');
+      if (key && getWeatherProviderId() === 'weatherapi') {
+        const q = weather?.location?.name || localStorage.getItem('meteoLastCity') || 'Warszawa';
+        void fetchWeather(q);
+      }
+    },
+    [fetchWeather, notify, weather?.location?.name]
   );
 
   // Debounced city autocomplete suggestions (supports Polish diacritics & exonyms)
@@ -2216,8 +2251,8 @@ export default function App() {
         })()}
 
         <footer className="mt-10 border-t border-[var(--border-subtle)] pt-5 text-center text-xs text-[var(--text-muted)]">
-          MeteoRun · Dane pogodowe: WeatherAPI · Ostrzeżenia: RSO i IMGW-PIB · Wszystkie dane treningowe zapisywane są
-          lokalnie w Twojej przeglądarce.
+          MeteoRun · Dane pogodowe: {weather?.provider ? getActiveProviderLabel(weather.provider) : getActiveProviderLabel(weatherProvider)} ·
+          Ostrzeżenia: RSO i IMGW-PIB · Wszystkie dane treningowe zapisywane są lokalnie w Twojej przeglądarce.
         </footer>
       </div>
 
@@ -2305,6 +2340,8 @@ export default function App() {
         startSection={startSection}
         textScale={textScale}
         bgAnim={bgAnim}
+        weatherProvider={weatherProvider}
+        weatherApiKey={weatherApiKey}
         onSaveProfile={handleSaveProfile}
         onSaveRecords={handleSaveRecords}
         onOpenAddShoe={() => {
@@ -2325,6 +2362,8 @@ export default function App() {
         onChangeStartSection={handleChangeStartSection}
         onChangeTextScale={handleChangeTextScale}
         onToggleBgAnim={handleToggleBgAnim}
+        onChangeWeatherProvider={handleChangeWeatherProvider}
+        onChangeWeatherApiKey={handleChangeWeatherApiKey}
         onExportData={handleExportData}
         onRequestImportData={handleRequestImportData}
         onOpenImportActivities={() => setImportModalOpen(true)}

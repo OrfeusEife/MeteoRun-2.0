@@ -12,39 +12,56 @@ npm run dev        # http://localhost:3000
 
 ## Architektura
 
-Aplikacja nie zawiera kluczy API. Zapytania do WeatherAPI oraz źródeł ostrzeżeń
-(TVP RSO, IMGW) idą przez proxy na Cloudflare Workers (`/worker`):
+Aplikacja **nie zawiera własnych kluczy API**. Prognozę pobiera się z wielu dostawców
+(warstwa w `src/utils/weatherProviders.ts`), a użytkownik może w Ustawieniach → Pogoda
+wybrać dostawcę lub wpisać **własny, darmowy klucz WeatherAPI** (zapisywany tylko w jego
+przeglądarce — localStorage — i wysyłany wyłącznie do `api.weatherapi.com`).
+
+| Dostawca | Klucz | Uwagi |
+|---|---|---|
+| WeatherAPI.com | własny (wpisywany w przeglądarce) | prognoza 10 dni, AQI, oficjalne alerty |
+| Open-Meteo | brak | domyślny w trybie Auto; uzupełnia też dni wykraczające poza zakres innych dostawców |
+| yr.no (MET Norway) | brak | wywoływany wprost z przeglądarki (Origin/Referer zamiast User-Agent) |
+| wttr.in | brak | 3 dni co 3 h + astronomia |
+| Bright Sky (DWD) | brak | dane niemieckiej służby meteo, prognozy globalne |
+| 7Timer! (GFS) | brak | API bez CORS — zapytania przez Workera (`/7timer`) |
+
+Wszystkie adaptery normalizują dane do formatu WeatherAPI (`WeatherApiResponse`), więc reszta
+aplikacji nie wie, który dostawca odpowiedział. Tryb **Auto** próbuje dostawców po kolei
+(WeatherAPI, jeśli jest klucz, potem dostawcy bezkluczowi) i zostaje przy pierwszym, który odpowie.
+
+Źródła ostrzeżeń i 7Timer! obsługiwane są przez proxy na Cloudflare Workers (`/worker`):
 
 | Endpoint | Źródło |
 |---|---|
-| `GET /search?q=` | WeatherAPI `search.json` |
-| `GET /forecast?q=` | WeatherAPI `forecast.json` |
+| `GET /7timer?lat=&lon=[&product=civil]` | 7Timer! `api.pl` (JSON) |
 | `GET /rso` | TVP RSO (JSON) |
 | `GET /imgw` | IMGW – ostrzeżenia meteo |
 
 Adres proxy jest w `src/constants/weather.ts` (`WEATHER_PROXY_BASE`).
-Prognoza na dni wykraczające poza plan WeatherAPI jest dopełniana z Open-Meteo (bez klucza).
+Lokalizacja z sieci (`auto:ip`, gdy GPS jest niedostępny) jest rozstrzygana per dostawca: WeatherAPI rozumie
+`q=auto:ip` ze własnym kluczem, a dostawcy bezkluczowi dostają współrzędne z IP odwiedzającego
+(`ipapi.co`).
 
-Zapytanie `q=auto:ip` (lokalizacja z sieci, gdy GPS jest niedostępny) Worker zamienia na adres IP
-odwiedzającego, a taka odpowiedź nie trafia do wspólnego cache'u.
-
-## Wdrożenie proxy
+## Wdrożenie Workera
 
 ```bash
 cd worker
 npm install
-npx wrangler secret put WEATHER_API_KEY   # klucz WeatherAPI
 # w wrangler.toml ustaw ALLOWED_ORIGINS (domeny, z których działa aplikacja)
 npx wrangler deploy
 ```
 
+Worker nie potrzebuje już sekretów. Jeśli w projekcie Cloudflare został stary sekret klucza
+WeatherAPI, usuń go: `npx wrangler secret delete WEATHER_API_KEY`.
+
 Kod w `worker/` odpowiada wersji działającej na produkcji, więc `wrangler deploy` jest bezpieczne.
 Origin spoza `ALLOWED_ORIGINS` dostaje odpowiedź 403.
 
-Lokalnie: `npx wrangler dev` (klucz w `worker/.dev.vars`: `WEATHER_API_KEY=...`), a w aplikacji
-`WEATHER_PROXY_BASE` w `src/constants/weather.ts` ustaw tymczasowo na `http://localhost:8787`.
+Lokalnie: `npx wrangler dev`, a w aplikacji `WEATHER_PROXY_BASE` w `src/constants/weather.ts`
+ustaw tymczasowo na `http://localhost:8787`.
 
 ## Bezpieczeństwo
 
-Aplikacja nie zawiera żadnych kluczy API. Klucz WeatherAPI jest sekretem Cloudflare Workera
-(`WEATHER_API_KEY`) i nie trafia do przeglądarki ani do repozytorium.
+Aplikacja i Worker nie zawierają żadnych kluczy API. Klucz WeatherAPI jest własnością każdego
+odwiedzającego: trzyma go w localStorage swojej przeglądarki i wysyła wyłącznie do WeatherAPI.

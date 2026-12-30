@@ -6,7 +6,7 @@ compatibility_date = "2025-06-01"
 # Comma-separated list of allowed browser origins (CORS). Other origins get 403.
 ALLOWED_ORIGINS = "https://orfeuseife.github.io,http://localhost:3000,http://localhost:4173"
 
-# Forecast length requested from WeatherAPI (the app fills later days from Open-Meteo).
-FORECAST_DAYS = "4"
-
-# Secret (not stored here):  npx wrangler secret put WEATHER_API_KEY
+# Worker nie potrzebuje już żadnych sekretów — klucz WeatherAPI nie tu.
+# Proxy obsługuje tylko źródła bez CORS/klucza: 7Timer!, RSO i IMGW.
+# Wdróż po zmianach:  cd worker && npx wrangler deploy
+# Jeśli stary sekret jeszcze istnieje, usuń go:  npx wrangler secret delete WEATHER_API_KEY
