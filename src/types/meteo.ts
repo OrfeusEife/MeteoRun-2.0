@@ -224,6 +224,10 @@ export interface WeatherAstro {
   moonrise: string;
   moonset: string;
   moon_phase: string;
+  /** Procent oświetlenia tarczy księżyca (0-100); wyliczane, gdy dostawca nie podaje. */
+  moon_illumination?: number;
+  /** Dzień synodycznego cyklu księżyca (1-30); wyliczane. */
+  moon_cycle_day?: number;
 }
 
 export interface WeatherForecastDay {

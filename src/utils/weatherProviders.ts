@@ -333,10 +333,26 @@ function nowLocalString(tz: string): string {
 const SYNODIC_MS = 29.530588853 * 86400000;
 const KNOWN_NEW_MOON_UTC = Date.UTC(2000, 0, 6, 18, 14);
 
+/** Frakcja synodycznego cyklu (0 = nów, 0.5 = pełnia). */
+function moonPhaseFraction(t: number): number {
+  const days = (t - KNOWN_NEW_MOON_UTC) / 86400000;
+  const cycle = 29.530588853;
+  return ((((days % cycle) + cycle) % cycle) / cycle);
+}
+
+/** Procent oświetlenia tarczy (0-100) — przybliżenie geometryczne fazy. */
+export function moonIlluminationPercent(t: number): number {
+  return Math.round(((1 - Math.cos(2 * Math.PI * moonPhaseFraction(t))) / 2) * 100);
+}
+
+/** Dzień cyklu księżyca (1-30). */
+export function moonCycleDay(t: number): number {
+  return Math.min(30, Math.floor(moonPhaseFraction(t) * 29.530588853) + 1);
+}
+
 /** Etykieta fazy księżyca (angielska, title-case — sprowadzana do lowercase w MOON_PHASES). */
 export function moonPhaseLabel(t: number): string {
-  const days = (t - KNOWN_NEW_MOON_UTC) / 86400000;
-  const phase = ((((days % 29.530588853) + 29.530588853) % 29.530588853) / 29.530588853);
+  const phase = moonPhaseFraction(t);
   if (phase < 0.033 || phase >= 0.967) return 'New Moon';
   if (phase < 0.217) return 'Waxing Crescent';
   if (phase < 0.283) return 'First Quarter';
@@ -425,6 +441,7 @@ interface DayAstro {
   moonrise?: string;
   moonset?: string;
   moonPhase?: string;
+  moonIllumination?: number;
 }
 
 interface OpenMeteoSupplement {
@@ -600,13 +617,18 @@ function buildForecastFromPoints(points: NativePoint[], opts: BuildForecastOptio
         daily_chance_of_rain: chances.length ? Math.round(Math.max(...chances)) : undefined,
         condition: buildCondition(noonSample ? noonSample.code : 1006, dayIsDay),
       },
-      astro: {
-        sunrise: astro?.sunrise ? toTwelveHour(astro.sunrise) || astro.sunrise : '',
-        sunset: astro?.sunset ? toTwelveHour(astro.sunset) || astro.sunset : '',
-        moonrise: astro?.moonrise || '',
-        moonset: astro?.moonset || '',
-        moon_phase: astro?.moonPhase || moonPhaseLabel(Date.parse(`${dateKey}T12:00:00Z`)),
-      },
+      astro: (() => {
+        const noonT = Date.parse(`${dateKey}T12:00:00Z`);
+        return {
+          sunrise: astro?.sunrise ? toTwelveHour(astro.sunrise) || astro.sunrise : '',
+          sunset: astro?.sunset ? toTwelveHour(astro.sunset) || astro.sunset : '',
+          moonrise: astro?.moonrise || '',
+          moonset: astro?.moonset || '',
+          moon_phase: astro?.moonPhase || moonPhaseLabel(noonT),
+          moon_illumination: astro?.moonIllumination ?? moonIlluminationPercent(noonT),
+          moon_cycle_day: moonCycleDay(noonT),
+        };
+      })(),
       hour: hours,
     });
   }
@@ -1163,6 +1185,7 @@ interface WttrResponse {
       moonrise?: string;
       moonset?: string;
       moon_phase?: string;
+      moon_illumination?: string;
     }>;
     hourly?: WttrHourly[];
   }>;
@@ -1190,6 +1213,7 @@ export async function fetchWttrForecast(lat: number, lon: number, ctx: ProviderC
         moonrise: astroRaw.moonrise && !/no moon/i.test(astroRaw.moonrise) ? astroRaw.moonrise : '',
         moonset: astroRaw.moonset && !/no moon/i.test(astroRaw.moonset) ? astroRaw.moonset : '',
         moonPhase: astroRaw.moon_phase,
+        moonIllumination: num(astroRaw.moon_illumination),
       });
     }
     for (const h of day.hourly || []) {
@@ -1713,6 +1737,23 @@ export async function fetchForecastViaProviders(req: ForecastRequest, signal?: A
         if (request.displayName) {
           data = { ...data, location: { ...data.location, name: request.displayName } };
         }
+        // WeatherAPI nie zwraca oświetlenia ani dnia cyklu księżyca — dopełnij wyliczeniem.
+        data = {
+          ...data,
+          forecast: {
+            forecastday: (data.forecast?.forecastday || []).map((d) => {
+              const noonT = Date.parse(`${d.date}T12:00:00Z`);
+              return {
+                ...d,
+                astro: {
+                  ...d.astro,
+                  moon_illumination: moonIlluminationPercent(noonT),
+                  moon_cycle_day: moonCycleDay(noonT),
+                },
+              };
+            }),
+          },
+        };
       } else {
         if (request.lat == null || request.lon == null) {
           errors.push(`${getActiveProviderLabel(id)}: brak współrzędnych`);

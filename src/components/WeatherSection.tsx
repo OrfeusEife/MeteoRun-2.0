@@ -525,9 +525,17 @@ export function WeatherSection({
           <div className="text-sm font-semibold text-[var(--text-primary)]">{moon.name}</div>
         </div>
       </div>
-      <div className="font-mono-num mt-3 flex justify-between border-t border-[var(--border-subtle)] pt-2.5 text-xs text-[var(--text-secondary)]">
-        <span>Wschód: {parseSunTime(astro?.moonrise)}</span>
-        <span>Zachód: {parseSunTime(astro?.moonset)}</span>
+      <div className="mt-3 border-t border-[var(--border-subtle)] pt-2.5">
+        <div className="font-mono-num flex justify-between text-xs text-[var(--text-secondary)]">
+          <span>Oświetlenie: {astro?.moon_illumination != null ? `${astro.moon_illumination}%` : '—'}</span>
+          <span>Dzień cyklu: {astro?.moon_cycle_day != null ? `${astro.moon_cycle_day}/30` : '—'}</span>
+        </div>
+        {(astro?.moonrise || astro?.moonset) && (
+          <div className="font-mono-num mt-1.5 flex justify-between text-xs text-[var(--text-muted)]">
+            <span>Wschód: {parseSunTime(astro?.moonrise)}</span>
+            <span>Zachód: {parseSunTime(astro?.moonset)}</span>
+          </div>
+        )}
       </div>
     </div>
   );
