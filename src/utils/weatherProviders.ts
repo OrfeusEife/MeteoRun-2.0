@@ -1609,6 +1609,39 @@ async function fetchProviderForecast(
   }
 }
 
+const reverseGeoCache = new Map<string, string | null>();
+
+/**
+ * Odwrotne geokodowanie (BigDataCloud, bez klucza, CORS) — nazwa miejscowości
+ * dla współrzędnych. Niekrytyczne: przy błędzie zwraca null (zostają współrzędne).
+ * Stary WeatherAPI sam zwracał nazwę dla zapytań "lat,lon"; dostawcy bez klucza
+ * nie — GPS i ręcznie wpisane współrzędze potrzebują tego, żeby nazwa nie znikała.
+ */
+export async function reverseGeocodeName(lat: number, lon: number): Promise<string | null> {
+  const cacheKey = `${lat.toFixed(2)},${lon.toFixed(2)}`;
+  if (reverseGeoCache.has(cacheKey)) return reverseGeoCache.get(cacheKey) ?? null;
+  let name: string | null = null;
+  try {
+    const data = await fetchJson<{
+      city?: string;
+      locality?: string;
+      principalSubdivision?: string;
+      countryName?: string;
+    }>(
+      `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=pl`,
+      { timeoutMs: 4000 }
+    );
+    const candidate = [data?.city, data?.locality, data?.principalSubdivision, data?.countryName].find(
+      (v) => typeof v === 'string' && v.trim() !== ''
+    );
+    name = typeof candidate === 'string' ? candidate.trim() : null;
+  } catch {
+    name = null;
+  }
+  reverseGeoCache.set(cacheKey, name);
+  return name;
+}
+
 /** Rozwiązuje lokalizację z IP odwiedzającego (gdy brak klucza WeatherAPI dla auto:ip). */
 export async function resolveIpLocation(): Promise<{ lat: number; lon: number; name: string; country?: string } | null> {
   try {
@@ -1650,6 +1683,13 @@ export async function fetchForecastViaProviders(req: ForecastRequest, signal?: A
         country: request.country || ipLoc.country,
       };
     }
+  }
+
+  // Współrzędne bez nazwy (GPS, ręczne "lat,lon") → dopnij nazwę miejsca
+  // reverse geocodingiem, żeby w UI nie lądowały gołe współrzędne.
+  if (request.lat != null && request.lon != null && !(request.displayName && request.displayName.trim())) {
+    const geoName = await reverseGeocodeName(request.lat, request.lon);
+    if (geoName) request = { ...request, displayName: geoName };
   }
 
   const chain = resolveProviderChain(preferred, !!key);
